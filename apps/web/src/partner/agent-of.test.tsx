@@ -136,7 +136,7 @@ describe("AgentOfLine", () => {
 
 describe("the @ prompt's pill", () => {
   it("has no width cap and wraps rather than being cut", () => {
-    const editorCss = readFileSync(new URL("../components/workspace/rich-text-editor.css", import.meta.url), "utf8");
+    const editorCss = readFileSync(`${process.cwd()}/src/components/workspace/rich-text-editor.css`, "utf8");
     const block = editorCss.slice(editorCss.indexOf(".autocompletable__owner {"));
     const rule = block.slice(0, block.indexOf("}"));
     expect(rule).not.toContain("max-inline-size");
