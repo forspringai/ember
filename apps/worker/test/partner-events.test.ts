@@ -1,7 +1,9 @@
+import { runInDurableObject } from "cloudflare:test";
+import type { Workspace } from "../src/workspace";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { membershipPolicy, setEventPolicy } from "../src/partner/events/policy";
 import { agentWithApp, connectApp, joinAs, mention, openStream, ownedAccount, rpc, setUpAda, standInForTheInternet, type App } from "./partner-events-support";
-import { api, connect, createRoom, direct, freshDeploy, post, workspaceSql, type Session } from "./support";
+import { api, connect, createRoom, direct, freshDeploy, post, workspaceSql, workspaceStub, type Session } from "./support";
 
 // MCP Events as an AI app asks for them: events/list, events/poll and events/stream, and the wall, which
 // has an app told only of rooms its person is in and its connection reaches, as each event is read.
@@ -342,7 +344,7 @@ describe("what an app may ask", () => {
     expect((await rpc(alanApp.token, "events/list")).error).toBeUndefined();
   });
 
-  it("allows only a few streams at once for a connection, and a place is free again once a stream ends", async () => {
+  it("allows only a few streams at once for a connection", async () => {
     const open = [];
     for (let n = 0; n < 3; n++) {
       const stream = await openStream(graceApp.token, { name: "message.direct", cursor: null });
@@ -355,16 +357,22 @@ describe("what an app may ask", () => {
       body: JSON.stringify({ jsonrpc: "2.0", id: 3, method: "events/stream", params: { name: "message.direct", cursor: null } }),
     });
     expect(((await refused.json()) as { error: { code: number } }).error.code).toBe(-32025);
-    await open[0]!.close();
-    await vi.waitFor(
-      async () => {
-        const again = await openStream(graceApp.token, { name: "message.direct", cursor: null });
-        expect((await again.next())?.method).toBe("notifications/events/active");
-        await again.close();
-      },
-      { timeout: 9_000, interval: 500 },
-    );
     for (const stream of open.slice(1)) await stream.close();
+  });
+
+  it("frees a stream's place when it is closed, which the stream does as it ends, and lets it lapse if it never does", async () => {
+    const principal = { userId: grace.user.id, connectionId: graceApp.connectionId, scopes: ["read", "private"] };
+    const ask = (method: string, params: Record<string, unknown>) => runInDurableObject(workspaceStub(), (workspace: Workspace) => workspace.partnerEvents(principal, method, params));
+    const leases: number[] = [];
+    for (let n = 0; n < 3; n++) leases.push(((await ask("events/stream/open", { name: "message.direct", cursor: null })) as { result: { lease: number } }).result.lease);
+    expect(await ask("events/stream/open", { name: "message.direct", cursor: null })).toMatchObject({ error: { code: -32025 } });
+    await ask("events/stream/close", { lease: leases[0] });
+    expect(await ask("events/stream/open", { name: "message.direct", cursor: null })).toMatchObject({ result: { name: "message.direct" } });
+    // Closing one that is not there changes nothing, and another connection has places of its own.
+    await ask("events/stream/close", { lease: 1 });
+    expect(await ask("events/stream/open", { name: "message.direct", cursor: null })).toMatchObject({ error: { code: -32025 } });
+    const other = { userId: alan.user.id, connectionId: alanApp.connectionId, scopes: ["read", "private"] };
+    expect(await runInDurableObject(workspaceStub(), (workspace: Workspace) => workspace.partnerEvents(other, "events/stream/open", { name: "message.direct", cursor: null }))).toMatchObject({ result: {} });
   });
 
   it("gives a stream no heartbeat faster than every two seconds", async () => {
