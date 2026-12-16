@@ -1,4 +1,4 @@
-import type { User, UserId } from "@ember/protocol";
+import { isUsername, usernameOf, type User, type UserId } from "@ember/protocol";
 import type { AccountConnection, OwnedAccount, PartnerPerson } from "@ember/protocol/partner";
 import { statement, type Db, type Statement } from "../db";
 import { sortableId } from "../ids";
@@ -14,6 +14,7 @@ export type PartnerCall =
   | { op: "set-partner"; userId: UserId; partner: boolean }
   | { op: "invite"; emailAddresses: string[] }
   | { op: "create-account"; name: string; ownerId: UserId }
+  | { op: "rename-account"; accountId: UserId; name?: string; username?: string }
   | { op: "accounts" }
   | { op: "people" }
   | { op: "connections"; accountId: UserId }
@@ -29,7 +30,7 @@ export type PartnerAnswer =
   | { ok: true; people: PartnerPerson[] }
   | { ok: true; connections: AccountConnection[] }
   | { ok: true; disconnected: boolean }
-  | { ok: false; error: "forbidden" | "not found" | "own role" | "bot" | "name refused" | "not a person" | "invite instead" }
+  | { ok: false; error: "forbidden" | "not found" | "own role" | "bot" | "name refused" | "username refused" | "not a person" | "invite instead" }
   | PairAnswer;
 
 /** What the Workspace lends the layer: its storage, the wall, and the few things of its own the layer needs. */
@@ -43,6 +44,8 @@ export interface LayerContext {
   publishPerson(userId: UserId): Promise<void>;
   /** Whether `name` is one nobody can take: an agent's, or one Blocked words keeps out. */
   nameRefused(name: string): Promise<boolean>;
+  /** Whether `username` (as `usernameOf` keeps it) can't be `userId`'s: taken, reserved or an agent's. */
+  usernameRefused(username: string, userId: UserId): Promise<boolean>;
 }
 
 const refused = (error: Extract<PartnerAnswer, { ok: false }>["error"]): PartnerAnswer => ({ ok: false, error });
@@ -157,6 +160,23 @@ export async function answer(context: LayerContext, user: User, call: PartnerCal
       await wall.load();
       await context.publishPerson(call.userId);
       return { ok: true, partner: wall.isPartner(call.userId), userId: call.userId };
+    }
+    case "rename-account": {
+      if (!administrator) return refused("forbidden");
+      const [target] = await db.all<{ id: UserId }>(`SELECT id FROM users WHERE id = ? AND owner_id IS NOT NULL AND status = 0`, call.accountId);
+      if (!target) return refused("not found");
+      if (call.name !== undefined && (await context.nameRefused(call.name))) return refused("name refused");
+      const username = call.username === undefined ? undefined : usernameOf(call.username);
+      if (username !== undefined && username !== "" && (!isUsername(username) || (await context.usernameRefused(username, target.id)))) return refused("username refused");
+      const now = new Date().toISOString();
+      await db.batch([
+        ...(call.name === undefined ? [] : [statement(`UPDATE users SET name = ?, updated_at = ? WHERE id = ?`, call.name, now, target.id)]),
+        ...(username === undefined ? [] : [statement(`UPDATE users SET username = ?, updated_at = ? WHERE id = ?`, username === "" ? null : username, now, target.id)]),
+      ]);
+      await context.publishPerson(target.id);
+      const owner = (await db.all<{ owner_id: UserId }>(`SELECT owner_id FROM users WHERE id = ?`, target.id))[0]!.owner_id;
+      const account = (await ownedAccounts(db, owner)).find((candidate) => candidate.id === target.id)!;
+      return { ok: true, account };
     }
     case "create-account": {
       if (!administrator) return refused("forbidden");

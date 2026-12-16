@@ -73,6 +73,29 @@ export function parseOwnedAccountRequest(data: unknown): OwnedAccountRequest | n
   return name === "" || name.length > MAX_OWNED_ACCOUNT_NAME_LENGTH || data.ownerId === "" ? null : { name, ownerId: data.ownerId };
 }
 
+/** What `PUT /api/partner/accounts/<id>` takes: a new name and/or username for an account that belongs to a person (username "" removes it). */
+export interface OwnedAccountRename {
+  name?: string;
+  username?: string;
+}
+
+/** An untrusted `OwnedAccountRename`, or null unless it changes at least one thing and each is text of a sensible length. */
+export function parseOwnedAccountRename(data: unknown): OwnedAccountRename | null {
+  if (!isObject(data)) return null;
+  const out: OwnedAccountRename = {};
+  if (data.name !== undefined) {
+    if (typeof data.name !== "string") return null;
+    const name = data.name.trim();
+    if (name === "" || name.length > MAX_OWNED_ACCOUNT_NAME_LENGTH) return null;
+    out.name = name;
+  }
+  if (data.username !== undefined) {
+    if (typeof data.username !== "string" || data.username.length > 64) return null;
+    out.username = data.username;
+  }
+  return out.name === undefined && out.username === undefined ? null : out;
+}
+
 // Paired rooms (docs/forspring-layer.md): a joint People room with a companion Agents room.
 
 /** A pair of rooms: the People room, and the Agents tab beside it. Its id is the Agents room's. */
