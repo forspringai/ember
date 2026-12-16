@@ -79,6 +79,12 @@ export interface Principal {
 export type EventsAnswer = { result: Record<string, unknown> } | { error: { code: number; message: string; data?: Record<string, unknown> } };
 
 export const PREVIEW_LENGTH = 140;
+export const MIN_HEARTBEAT_MS = 2_000;
+export const MAX_STREAMS_PER_CONNECTION = 3;
+export const REQUESTS_PER_MINUTE = 120;
+export const DELIVERY_BUDGET_MS = 20_000;
+export const DELIVERY_CONCURRENCY = 4;
+export const PRUNE_EVERY_MS = 60 * 60 * 1000;
 export const POLL_FLOOR_MS = 1_000;
 export const MAX_POLL_EVENTS = 100;
 export const DEFAULT_POLL_EVENTS = 50;

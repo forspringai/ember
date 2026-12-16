@@ -8,8 +8,15 @@ import { ERROR_CODES, type EventsAnswer } from "./types";
 
 const MAX_REQUEST_BYTES = 64 * 1024;
 const STREAM_LIFETIME_MS = 4 * 60 * 1000;
-const DEFAULT_HEARTBEAT_MS = 15_000;
 const WAIT_SLICE_MS = 20_000;
+interface Opened {
+  name: string;
+  pair: string | null;
+  cursor: string;
+  truncated: boolean;
+  lease: number;
+  heartbeatMs: number;
+}
 const SUBSCRIPTION_ID = "io.modelcontextprotocol/subscriptionId";
 
 interface RpcRequest {
@@ -54,14 +61,21 @@ export async function answerEvents(env: Env, request: Request, access: OutsideAc
   }
   const opened = (await events.partnerEvents(principal, "events/stream/open", asked.params)) as EventsAnswer;
   if ("error" in opened) return json(rpc(asked.id, opened));
-  return stream(env, asked, principal, opened.result as { name: string; pair: string | null; cursor: string; truncated: boolean });
+  return stream(env, asked, principal, opened.result as Opened);
 }
 
 /** The stream: notifications as server-sent events until the app leaves, access ends, or the stream has lived its few minutes, when the app opens another from its cursor. */
-function stream(env: Env, asked: RpcRequest, principal: { userId: string; connectionId: string; scopes: readonly string[] }, opened: { name: string; pair: string | null; cursor: string; truncated: boolean }): Response {
-  const heartbeatMs = Math.min(Math.max(typeof asked.params.heartbeatMs === "number" ? asked.params.heartbeatMs : DEFAULT_HEARTBEAT_MS, 250), 60_000);
+function stream(env: Env, asked: RpcRequest, principal: { userId: string; connectionId: string; scopes: readonly string[] }, opened: Opened): Response {
+  const heartbeatMs = Math.min(opened.heartbeatMs, 60_000);
   const encoder = new TextEncoder();
   let stopped = false;
+  // Frees the stream's place among the connection's few, once, however it ends.
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    void workspace(env).partnerEvents(principal, "events/stream/close", { lease: opened.lease }).catch(() => {});
+  };
   const meta = { _meta: { [SUBSCRIPTION_ID]: asked.id } };
   const body = new ReadableStream<Uint8Array>({
     async start(controller) {
@@ -70,6 +84,7 @@ function stream(env: Env, asked: RpcRequest, principal: { userId: string; connec
       const end = (terminated?: { code: number; message: string; data?: Record<string, unknown> }) => {
         if (terminated) note("notifications/events/terminated", { error: terminated });
         send(rpc(asked.id, { result: { resultType: "complete", _meta: meta._meta } }));
+        release();
         controller.close();
       };
       try {
@@ -92,11 +107,13 @@ function stream(env: Env, asked: RpcRequest, principal: { userId: string; connec
         }
         if (!stopped) end();
       } catch {
+        release();
         if (!stopped) controller.error(new Error("stream failed"));
       }
     },
     cancel() {
       stopped = true;
+      release();
     },
   });
   return new Response(body, { headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-store" } });

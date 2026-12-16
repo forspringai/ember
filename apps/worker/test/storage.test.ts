@@ -34,6 +34,7 @@ const TABLES: Record<Exclude<Scope, "search">, string[]> = {
     "outside_connections",
     "outside_spent_tokens",
     "own_app_sign_ins",
+    "partner_event_counters",
     "partner_event_endpoints",
     "partner_event_state",
     "partner_event_subscriptions",

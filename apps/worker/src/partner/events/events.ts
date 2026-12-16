@@ -3,23 +3,29 @@ import { FixedWindowLimit } from "../../rate-limit";
 import { toBase64url, urlsafeDecode64 } from "../../encoding";
 import type { RoomEvent } from "../../room-log";
 import { challengeEndpoint, postSigned, randomId } from "./delivery";
-import { eventPolicy, reaches, type EventPolicy } from "./policy";
+import { eventPolicy, isMember, reaches, type EventPolicy } from "./policy";
 import { eventTypes } from "./schemas";
-import { cursorOf, EventStore, occurrenceOf, seqOf, type EventRow, type NewEvent, type SubscriptionRow } from "./store";
+import { cursorOf, EventStore, occurrenceOf, seqOf, type EventRow, type NewEvent, type Served, type SubscriptionRow } from "./store";
 import {
   DEFAULT_POLL_EVENTS,
   DEFAULT_TTL_MS,
+  DELIVERY_BUDGET_MS,
+  DELIVERY_CONCURRENCY,
   ERROR_CODES,
   EVENT_NAMES,
   EventsError,
   invalid,
   isEventName,
   MAX_POLL_EVENTS,
+  MAX_STREAMS_PER_CONNECTION,
   MAX_SUBSCRIPTIONS,
   MAX_TTL_MS,
+  MIN_HEARTBEAT_MS,
   MIN_TTL_MS,
   POLL_FLOOR_MS,
   PREVIEW_LENGTH,
+  PRUNE_EVERY_MS,
+  REQUESTS_PER_MINUTE,
   type EventMessage,
   type EventName,
   type EventOccurrence,
@@ -41,7 +47,7 @@ export const MAX_DROPS = 3;
 const SUBSCRIPTIONS_PER_RUN = 20;
 const EVENTS_PER_SUBSCRIPTION_RUN = 10;
 const HANDSHAKES_PER_MINUTE = 6;
-const PRUNE_EVERY = 200;
+const STREAM_LEASE_MS = 4 * 60 * 1000 + 15_000;
 
 const WEBHOOK_SECRET_PURPOSE = "partner-event-secret";
 const encoder = new TextEncoder();
@@ -49,6 +55,8 @@ const encoder = new TextEncoder();
 /** What the Workspace gives this layer to do its work. */
 export interface EventsHost {
   db: Db;
+  /** The messages `ids` names in a room, as the room has them now: a deleted one is left out. */
+  messages(roomId: string, ids: string[]): Promise<Array<{ id: string; plainText: string; deleted?: boolean; creator: { name: string } }>>;
   /** SESSION_SECRET, which the subscribers' secrets are kept sealed under. */
   secret: string;
   now?: () => number;
@@ -97,11 +105,20 @@ const subKey = async (sessionSecret: string) =>
     ["encrypt", "decrypt"],
   );
 
+/** What one read or delivery has learned of rooms, so each is asked about once. */
+interface RoomCache {
+  rooms: Map<string, { kind: string; name: string | null } | null>;
+  heard: Map<string, boolean>;
+}
+const newCache = (): RoomCache => ({ rooms: new Map(), heard: new Map() });
+
 export class PartnerEvents {
   private readonly store: EventStore;
   private readonly handshakes = new FixedWindowLimit(HANDSHAKES_PER_MINUTE, 60_000);
+  private readonly requests = new FixedWindowLimit(REQUESTS_PER_MINUTE, 60_000);
+  /** The streams open for each connection, as when each lease runs out. */
+  private readonly streams = new Map<string, number[]>();
   private waiting = new Set<() => void>();
-  private recorded = 0;
   private running: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly host: EventsHost) {
@@ -117,19 +134,16 @@ export class PartnerEvents {
   /**
    * Keeps what an event is for each app it concerns. Called with the events a room sent the Workspace, after
    * it applied them. Answers whether anyone with a webhook is to be told, for the alarm. Never throws into
-   * the message's path: the caller logs.
+   * the message's path: the caller logs. Nothing of what a message says is kept, only where it is.
    */
   async record(roomId: string, events: RoomEvent[]): Promise<boolean> {
     const messages = events.filter((event) => (event.kind === "message" || event.kind === "reply") && event.message);
-    if (messages.length === 0 || !(await this.store.anyConnection())) return false;
+    if (messages.length === 0 || !(await this.store.anyConnection(new Date(this.now()).toISOString()))) return false;
     const room = await this.store.roomOf(roomId);
     if (!room) return false;
     const made: NewEvent[] = [];
-    const names = new Map<string, string>();
     for (const event of messages) {
       if (!event.message) continue;
-      if (!names.has(event.userId)) names.set(event.userId, (await this.store.userName(event.userId)) ?? "");
-      const senderName = names.get(event.userId)!;
       const message: EventMessage = {
         roomId,
         roomKind: room.kind,
@@ -137,7 +151,7 @@ export class PartnerEvents {
         messageId: event.message.id,
         ...(event.message.parentId !== undefined && { threadId: event.message.parentId }),
         senderId: event.userId,
-        senderName,
+        senderName: "",
         plainText: event.message.plainText,
         mentionIds: event.message.mentionIds,
         at: event.at,
@@ -147,6 +161,8 @@ export class PartnerEvents {
         if (name === "agents.message" && pair === null) continue;
         const recipients = (await this.policy.eventRecipients(message, name)).filter((id) => id !== event.userId);
         for (const recipientId of await this.withConnections(recipients)) {
+          // Whatever the policy says, an agent hears only of a room it is a member of.
+          if (!(await isMember(this.host.db, recipientId, roomId))) continue;
           made.push({
             eventId: randomId("evt"),
             recipientId,
@@ -156,9 +172,6 @@ export class PartnerEvents {
             threadId: message.threadId ?? null,
             messageId: message.messageId,
             senderId: message.senderId,
-            senderName,
-            roomName: message.roomName,
-            preview: preview(message.plainText),
             createdAt: event.at,
           });
         }
@@ -166,17 +179,12 @@ export class PartnerEvents {
     }
     if (made.length === 0) return false;
     await this.store.insert(made);
-    if ((this.recorded += made.length) >= PRUNE_EVERY) {
-      this.recorded = 0;
-      await this.store.prune(this.now());
-    }
     for (const wake of this.waiting) wake();
     return this.store.anyDelivering([...new Set(made.map((e) => e.recipientId))]);
   }
 
   private async withConnections(ids: string[]): Promise<string[]> {
-    const connected = await this.store.withConnections([...new Set(ids)]);
-    return [...connected];
+    return [...(await this.store.withConnections([...new Set(ids)], new Date(this.now()).toISOString()))];
   }
 
   /** Resolves once something is recorded, or after `ms`. */
@@ -195,6 +203,9 @@ export class PartnerEvents {
   /** Answers an events/* request of the app `principal`, as the Worker's endpoint passes it on. */
   async answer(principal: Principal, method: string, params: Record<string, unknown>): Promise<EventsAnswer> {
     try {
+      // Events are read as the person reads: an app that was not allowed to read is told of nothing.
+      if (!principal.scopes.includes("read")) throw new EventsError(ERROR_CODES.Forbidden, "This connection may not read", { reason: "read_scope" });
+      if (method !== "events/stream/close" && method !== "events/stream/next" && !this.requests.attempt(principal.connectionId, this.now())) throw new EventsError(ERROR_CODES.ResourceExhausted, "Too many requests; wait a minute");
       switch (method) {
         case "events/list":
           return { result: { resultType: "complete", events: eventTypes() } };
@@ -209,6 +220,9 @@ export class PartnerEvents {
           return { result: await this.openStream(principal, params) };
         case "events/stream/next":
           return { result: await this.nextStream(principal, params) };
+        case "events/stream/close":
+          this.closeStream(principal.connectionId, params.lease);
+          return { result: {} };
         default:
           return { error: { code: ERROR_CODES.MethodNotFound, message: "Method not found" } };
       }
@@ -219,12 +233,31 @@ export class PartnerEvents {
     }
   }
 
-  // The wall: an app is told of an event only for a room the policy lets its person see and its
-  // connection reaches, checked as the event is read and again as it is delivered, never remembered.
-  private async mayHear(principal: Pick<Principal, "userId" | "scopes">, roomId: string, kinds = new Map<string, string | null>()): Promise<boolean> {
-    if (!kinds.has(roomId)) kinds.set(roomId, (await this.store.roomOf(roomId))?.kind ?? null);
-    const kind = kinds.get(roomId)!;
-    return kind !== null && reaches(principal.scopes, kind) && (await this.policy.canSeeRoom(principal.userId, roomId));
+  // The wall: an app is told of an event only for a room its person is a member of (always), that the
+  // policy lets it see too, and its connection reaches, checked as the event is read and again as it is
+  // delivered, never remembered.
+  private async mayHear(principal: Pick<Principal, "userId" | "scopes">, roomId: string, cache = newCache()): Promise<boolean> {
+    const known = cache.heard.get(roomId);
+    if (known !== undefined) return known;
+    if (!cache.rooms.has(roomId)) cache.rooms.set(roomId, await this.store.roomOf(roomId));
+    const room = cache.rooms.get(roomId);
+    const heard = room !== null && room !== undefined && reaches(principal.scopes, room.kind) && (await isMember(this.host.db, principal.userId, roomId)) && (await this.policy.canSeeRoom(principal.userId, roomId));
+    cache.heard.set(roomId, heard);
+    return heard;
+  }
+
+  /** What each of `rows` says now, read from its room: a row whose message is gone, or deleted, is left out. */
+  private async serve(rows: EventRow[], cache: RoomCache): Promise<Array<{ row: EventRow; served: Served }>> {
+    const byRoom = new Map<string, string[]>();
+    for (const row of rows) byRoom.set(row.room_id, [...(byRoom.get(row.room_id) ?? []), row.message_id]);
+    const found = new Map<string, { plainText: string; creator: { name: string } }>();
+    for (const [roomId, ids] of byRoom) {
+      for (const message of await this.host.messages(roomId, ids).catch(() => [])) if (!message.deleted) found.set(message.id, message);
+    }
+    return rows.flatMap((row) => {
+      const message = found.get(row.message_id);
+      return message ? [{ row, served: { preview: preview(message.plainText), senderName: message.creator.name, roomName: cache.rooms.get(row.room_id)?.name ?? null } }] : [];
+    });
   }
 
   /** The event's name and its arguments as asked, refusing what is unknown or what the app may not follow. */
@@ -253,12 +286,12 @@ export class PartnerEvents {
     return seq;
   }
 
-  private async startAt(params: Record<string, unknown>, cursor: number | null): Promise<{ seq: number; truncated: boolean }> {
-    if (cursor === null) return { seq: await this.store.newest(), truncated: false };
+  private async startAt(recipientId: string, params: Record<string, unknown>, cursor: number | null): Promise<{ seq: number; truncated: boolean }> {
+    if (cursor === null) return { seq: await this.store.newest(recipientId), truncated: false };
     const { maxAgeMs } = params;
     if (maxAgeMs !== undefined && (typeof maxAgeMs !== "number" || !Number.isFinite(maxAgeMs) || maxAgeMs < 0)) throw invalid("maxAgeMs must be a number of milliseconds");
-    const floor = await this.store.floor();
-    const aged = typeof maxAgeMs === "number" ? await this.store.seqBefore(new Date(this.now() - maxAgeMs).toISOString()) : 0;
+    const floor = await this.store.floor(recipientId);
+    const aged = typeof maxAgeMs === "number" ? await this.store.seqBefore(recipientId, new Date(this.now() - maxAgeMs).toISOString()) : 0;
     return { seq: Math.max(cursor, floor, aged), truncated: cursor < floor };
   }
 
@@ -268,7 +301,7 @@ export class PartnerEvents {
     const { maxEvents } = params;
     if (maxEvents !== undefined && (typeof maxEvents !== "number" || !Number.isInteger(maxEvents) || maxEvents < 1)) throw invalid("maxEvents must be a positive integer");
     const limit = Math.min(maxEvents ?? DEFAULT_POLL_EVENTS, MAX_POLL_EVENTS);
-    const { seq, truncated } = await this.startAt(params, this.cursorOf(params));
+    const { seq, truncated } = await this.startAt(principal.userId, params, this.cursorOf(params));
     let read = await this.read(principal, name, pair, seq, limit);
     if (read.events.length === 0 && waitMs > 0 && !read.hasMore) {
       await this.nextRecord(waitMs);
@@ -278,36 +311,48 @@ export class PartnerEvents {
   }
 
   private async read(principal: Principal, name: EventName, pair: string | null, after: number, limit: number) {
-    const events: EventOccurrence[] = [];
-    const kinds = new Map<string, string | null>();
+    const cache = newCache();
+    const heard: EventRow[] = [];
     let cursor = after;
     let hasMore = false;
     // A page of the log can be mostly rooms the app may not hear of, so it reads on, a few pages at most.
     for (let pass = 0; pass < 10 && !hasMore; pass++) {
-      const room = limit - events.length;
+      const room = limit - heard.length;
       const rows = await this.store.after(principal.userId, name, pair, cursor, room + 1);
       for (const row of rows) {
-        if (events.length >= limit) {
+        if (heard.length >= limit) {
           hasMore = true;
           break;
         }
-        cursor = row.seq;
-        if (await this.mayHear(principal, row.room_id, kinds)) events.push(occurrenceOf(row));
+        cursor = row.rseq;
+        if (await this.mayHear(principal, row.room_id, cache)) heard.push(row);
       }
       if (rows.length <= room) break;
     }
+    const events = (await this.serve(heard, cache)).map(({ row, served }) => occurrenceOf(row, served));
     return { events, cursor, hasMore };
   }
 
   private async openStream(principal: Principal, params: Record<string, unknown>) {
     const { name, pair } = await this.eventAsked(principal, params);
-    const { seq, truncated } = await this.startAt(params, this.cursorOf(params));
-    return { name, pair, cursor: cursorOf(seq), truncated };
+    const now = this.now();
+    const open = (this.streams.get(principal.connectionId) ?? []).filter((until) => until > now);
+    if (open.length >= MAX_STREAMS_PER_CONNECTION) throw new EventsError(ERROR_CODES.ResourceExhausted, `At most ${MAX_STREAMS_PER_CONNECTION} streams at a time`);
+    const { seq, truncated } = await this.startAt(principal.userId, params, this.cursorOf(params));
+    const lease = now + STREAM_LEASE_MS + open.length;
+    this.streams.set(principal.connectionId, [...open, lease]);
+    return { name, pair, cursor: cursorOf(seq), truncated, lease, heartbeatMs: typeof params.heartbeatMs === "number" ? Math.max(params.heartbeatMs, MIN_HEARTBEAT_MS) : 15_000 };
+  }
+
+  private closeStream(connectionId: string, lease: unknown): void {
+    const open = (this.streams.get(connectionId) ?? []).filter((until) => until !== lease);
+    if (open.length === 0) this.streams.delete(connectionId);
+    else this.streams.set(connectionId, open);
   }
 
   /** What the stream's next wait brings: events after the cursor it holds, or nothing, once `waitMs` has passed. */
   private async nextStream(principal: Principal, params: Record<string, unknown>) {
-    const wait = typeof params.waitMs === "number" ? Math.min(Math.max(params.waitMs, 0), 25_000) : 0;
+    const wait = typeof params.waitMs === "number" ? Math.min(Math.max(params.waitMs, MIN_HEARTBEAT_MS / 2), 25_000) : MIN_HEARTBEAT_MS / 2;
     const asked = { name: params.name, arguments: params.arguments, cursor: params.cursor };
     // Asked again each time: the wall must hold for as long as the stream does.
     const polled = await this.poll(principal, asked, wait);
@@ -341,7 +386,7 @@ export class PartnerEvents {
       if (!(await challengeEndpoint(url.href, secret as string, subscriptionId))) throw new EventsError(ERROR_CODES.CallbackEndpointError, "The address did not answer the challenge", { reason: "challenge_failed" });
       await this.store.verifyEndpoint(principal.userId, url.href, new Date(now).toISOString());
     }
-    const start = existing ? { seq: existing.cursor, truncated: false } : await this.startAt(params, cursor);
+    const start = existing ? { seq: existing.cursor, truncated: false } : await this.startAt(principal.userId, params, cursor);
     const expiresAt = new Date(now + grantedMs).toISOString();
     await this.store.upsertSubscription({
       id: subscriptionId,
@@ -377,8 +422,9 @@ export class PartnerEvents {
   }
 
   /**
-   * Sends the webhooks that are due, a few events of each subscription at most, and answers when the next one
-   * is due (milliseconds), or null when nothing waits. Run by the Workspace's alarm.
+   * Sends the webhooks that are due, within a budget of a few seconds' work, several at a time, and answers
+   * when the next one is due (milliseconds), or null when nothing waits: what the budget leaves over is
+   * still due, and the alarm comes back for it. Prunes the log once an hour. Run by the Workspace's alarm.
    */
   deliverDue(): Promise<number | null> {
     // One run at a time, so an alarm and a run asked for meanwhile never send an event twice.
@@ -388,38 +434,49 @@ export class PartnerEvents {
   }
 
   private async runDue(): Promise<number | null> {
-    const now = this.now();
-    await this.store.deleteExpired(new Date(now).toISOString());
-    for (const sub of await this.store.due(now, SUBSCRIPTIONS_PER_RUN)) {
-      try {
-        await this.deliver(sub);
-      } catch (error) {
-        console.error("Delivering an event failed", error instanceof Error ? error.name : "");
-        await this.store.settle(sub.id, { attempts: sub.attempts + 1, next_attempt_at: now + BACKOFF_MS[Math.min(sub.attempts, BACKOFF_MS.length - 1)]! });
+    const started = this.now();
+    const deadline = started + DELIVERY_BUDGET_MS;
+    if (started - (await this.store.prunedAt()) >= PRUNE_EVERY_MS) await this.store.prune(started);
+    await this.store.deleteExpired(new Date(started).toISOString());
+    const due = await this.store.due(started, SUBSCRIPTIONS_PER_RUN);
+    let next = 0;
+    const worker = async () => {
+      for (let sub = due[next++]; sub !== undefined && this.now() < deadline; sub = due[next++]) {
+        try {
+          await this.deliver(sub, deadline);
+        } catch (error) {
+          console.error("Delivering an event failed", error instanceof Error ? error.name : "");
+          await this.store.settle(sub.id, { attempts: sub.attempts + 1, next_attempt_at: this.now() + BACKOFF_MS[Math.min(sub.attempts, BACKOFF_MS.length - 1)]! });
+        }
       }
-    }
+    };
+    await Promise.all(Array.from({ length: Math.min(DELIVERY_CONCURRENCY, due.length) }, worker));
     return this.store.nextDue(this.now());
   }
 
-  private async deliver(sub: SubscriptionRow): Promise<void> {
+  private async deliver(sub: SubscriptionRow, deadline: number): Promise<void> {
     const now = this.now();
     const principalId = sub.principal_id;
     const secret = await unsealSecret(this.host.secret, sub.sealed_secret);
     if (secret === null) return this.end(sub, null, "Subscription unreadable");
     const scopes = await this.store.liveScopes(sub.connection_id, principalId, new Date(now).toISOString());
-    // The connection or the account is gone: the subscription ends, and its receiver is told.
-    if (!scopes) return this.end(sub, secret, "Access revoked");
+    // The connection or the account is gone, or it may no longer read: the subscription ends, and its receiver is told.
+    if (!scopes || !scopes.includes("read")) return this.end(sub, secret, "Access revoked");
     const principal: Principal = { userId: principalId, connectionId: sub.connection_id, scopes };
     // Removed from the pair's room: the subscription to it ends.
     if (sub.pair !== null && !(await this.mayHear(principal, sub.pair))) return this.end(sub, secret, "Access to the pair ended");
-    const kinds = new Map<string, string | null>();
+    const rows = await this.store.after(principalId, sub.name, sub.pair, sub.cursor, EVENTS_PER_SUBSCRIPTION_RUN);
+    const served = new Map((await this.serve(rows, newCache())).map(({ row, served: words }) => [row.rseq, words]));
     let cursor = sub.cursor;
     let attempts = sub.attempts;
     let gap = sub.gap === 1;
-    for (const row of await this.store.after(principalId, sub.name, sub.pair, cursor, EVENTS_PER_SUBSCRIPTION_RUN)) {
+    for (const row of rows) {
+      if (this.now() >= deadline) return;
+      const words = served.get(row.rseq);
       // Asked again for every event: nothing about a room's membership is remembered from the subscribing.
-      if (!(await this.mayHear(principal, row.room_id, kinds))) {
-        cursor = row.seq;
+      // A message that is gone or deleted is told of to no one.
+      if (!words || !(await this.mayHear(principal, row.room_id))) {
+        cursor = row.rseq;
         await this.store.settle(sub.id, { cursor });
         continue;
       }
@@ -429,15 +486,16 @@ export class PartnerEvents {
         gap = false;
         await this.store.settle(sub.id, { gap: 0 });
       }
-      const outcome = await postSigned({ url: sub.url, secret, subscriptionId: sub.id, id: `msg_${sub.id.slice(4)}_${row.event_id}`, body: JSON.stringify(occurrenceOf(row)) });
+      // The id belongs to the event, not to the subscription, so a receiver that has seen it takes it as seen however it came to subscribe.
+      const outcome = await postSigned({ url: sub.url, secret, subscriptionId: sub.id, id: `msg_${row.event_id}`, body: JSON.stringify(occurrenceOf(row, words)) });
       if (outcome.ok) {
-        cursor = row.seq;
+        cursor = row.rseq;
         attempts = 0;
         await this.store.settle(sub.id, { cursor, attempts: 0, next_attempt_at: null, drops: 0, failed_since: null, last_error: null, last_delivery_at: new Date(this.now()).toISOString() });
         continue;
       }
       if (!outcome.retry) return this.end(sub, null, "Receiver refused the delivery");
-      return this.failed(sub, outcome, attempts, cursor, false, row.seq);
+      return this.failed(sub, outcome, attempts, cursor, false, row.rseq);
     }
   }
 

@@ -1,4 +1,5 @@
 import { statement, type Db } from "../../db";
+import { CONNECTIONS } from "../../outside/store";
 import { ACTIVE } from "../../workspace-store";
 import { RETENTION_MS, type EventName, type EventOccurrence } from "./types";
 
@@ -6,6 +7,7 @@ import { RETENTION_MS, type EventName, type EventOccurrence } from "./types";
 
 export interface EventRow {
   seq: number;
+  rseq: number;
   event_id: string;
   recipient_id: string;
   name: EventName;
@@ -14,9 +16,6 @@ export interface EventRow {
   thread_id: string | null;
   message_id: string;
   sender_id: string;
-  sender_name: string;
-  room_name: string | null;
-  preview: string;
   created_at: string;
 }
 
@@ -29,9 +28,6 @@ export interface NewEvent {
   threadId: string | null;
   messageId: string;
   senderId: string;
-  senderName: string;
-  roomName: string | null;
-  preview: string;
   createdAt: string;
 }
 
@@ -61,30 +57,36 @@ export const cursorOf = (seq: number) => `c${seq}`;
 /** The seq a cursor names, or null for one that isn't ours. */
 export const seqOf = (cursor: string): number | null => (/^c\d{1,15}$/.test(cursor) ? Number(cursor.slice(1)) : null);
 
+/** The words of an event, which are read from the room as it is served: what the message says now, who wrote it, the room's name. */
+export interface Served {
+  preview: string;
+  senderName: string;
+  roomName: string | null;
+}
+
 /** The event as an app is shown it. */
-export const occurrenceOf = (row: EventRow): EventOccurrence => ({
+export const occurrenceOf = (row: EventRow, served: Served): EventOccurrence => ({
   eventId: row.event_id,
   name: row.name,
   timestamp: row.created_at,
   data: {
-    room: { id: row.room_id, name: row.room_name },
+    room: { id: row.room_id, name: served.roomName },
     thread: row.thread_id,
-    sender: { id: row.sender_id, name: row.sender_name },
+    sender: { id: row.sender_id, name: served.senderName },
     messageId: row.message_id,
-    preview: row.preview,
+    preview: served.preview,
     ...(row.pair !== null && { pair: row.pair }),
   },
-  cursor: cursorOf(row.seq),
+  cursor: cursorOf(row.rseq),
 });
 
 /** What matches an event to a subscription's or poll's name and pair: ?-numbered by `first`. */
 const MATCH = `recipient_id = ? AND name = ? AND (? IS NULL OR pair = ?)`;
 
-const SUBSCRIPTION_PENDING = `EXISTS (SELECT 1 FROM partner_events AS e WHERE e.recipient_id = s.principal_id AND e.name = s.name AND e.seq > s.cursor AND (s.pair IS NULL OR e.pair = s.pair))`;
+const SUBSCRIPTION_PENDING = `EXISTS (SELECT 1 FROM partner_events AS e WHERE e.recipient_id = s.principal_id AND e.name = s.name AND e.rseq > s.cursor AND (s.pair IS NULL OR e.pair = s.pair))`;
 
-/** A connection as it still is: its scopes, while its person is active and its tokens haven't expired. */
-const LIVE_CONNECTION = `SELECT c.scope FROM outside_connections AS c JOIN users ON users.id = c.user_id AND users.status = ${ACTIVE} AND users.guest = 0
-  WHERE c.id = ? AND c.user_id = ? AND c.access_digest IS NOT NULL AND c.refresh_expires_at > ?`;
+/** A connection as it still is, as Outside AI itself asks it: its person active (and its owner, for an account that belongs to one), and its tokens not expired. */
+const LIVE_CONNECTION = `${CONNECTIONS} WHERE c.id = ? AND c.user_id = ? AND c.access_digest IS NOT NULL AND c.refresh_expires_at > ?`;
 
 export class EventStore {
   constructor(private readonly db: Db) {}
@@ -95,68 +97,84 @@ export class EventStore {
   }
 
   /** Whether any AI app is connected at all: with none, nothing is kept for anyone, and a message costs this one query. */
-  async anyConnection(): Promise<boolean> {
-    return (await this.db.all(`SELECT 1 FROM outside_connections WHERE access_digest IS NOT NULL LIMIT 1`)).length > 0;
+  async anyConnection(now: string): Promise<boolean> {
+    return (await this.db.all(`SELECT 1 FROM (${CONNECTIONS} WHERE c.access_digest IS NOT NULL AND c.refresh_expires_at > ?) LIMIT 1`, now)).length > 0;
   }
 
-  async userName(userId: string): Promise<string | null> {
-    const [row] = await this.db.all<{ name: string }>(`SELECT name FROM users WHERE id = ?`, userId);
-    return row?.name ?? null;
-  }
-
-  /** Which of `userIds` have an AI app connected, the only ones anything is kept for. */
-  async withConnections(userIds: string[]): Promise<Set<string>> {
+  /** Which of `userIds` have a live AI app connected, the only ones anything is kept for. */
+  async withConnections(userIds: string[], now: string): Promise<Set<string>> {
     if (userIds.length === 0) return new Set();
     const rows = await this.db.all<{ user_id: string }>(
-      `SELECT DISTINCT user_id FROM outside_connections WHERE access_digest IS NOT NULL AND user_id IN (SELECT value FROM json_each(?))`,
+      `SELECT DISTINCT user_id FROM (${CONNECTIONS} WHERE c.access_digest IS NOT NULL AND c.refresh_expires_at > ? AND c.user_id IN (SELECT value FROM json_each(?)))`,
+      now,
       JSON.stringify(userIds),
     );
     return new Set(rows.map((row) => row.user_id));
   }
 
+  /** Keeps the events, each numbered in its recipient's own count. */
   async insert(events: NewEvent[]): Promise<void> {
     await this.db.batch(
-      events.map((e) =>
+      events.flatMap((e) => [
+        statement(`INSERT INTO partner_event_counters (recipient_id, last) VALUES (?, 1) ON CONFLICT (recipient_id) DO UPDATE SET last = last + 1`, e.recipientId),
         statement(
-          `INSERT OR IGNORE INTO partner_events (event_id, recipient_id, name, pair, room_id, thread_id, message_id, sender_id, sender_name, room_name, preview, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          ...[e.eventId, e.recipientId, e.name, e.pair, e.roomId, e.threadId, e.messageId, e.senderId, e.senderName, e.roomName, e.preview, e.createdAt],
+          `INSERT OR IGNORE INTO partner_events (rseq, event_id, recipient_id, name, pair, room_id, thread_id, message_id, sender_id, created_at)
+           SELECT last, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM partner_event_counters WHERE recipient_id = ?`,
+          ...[e.eventId, e.recipientId, e.name, e.pair, e.roomId, e.threadId, e.messageId, e.senderId, e.createdAt, e.recipientId],
         ),
-      ),
+      ]),
     );
   }
 
-  /** Forgets what is older than a week, remembering how far, so a cursor from before it is told it was truncated. */
-  async prune(now: number): Promise<void> {
-    const cutoff = new Date(now - RETENTION_MS).toISOString();
-    await this.db.batch([
-      statement(`UPDATE partner_event_state SET value = max(value, coalesce((SELECT max(seq) FROM partner_events WHERE created_at < ?), 0)) WHERE key = 'floor'`, cutoff),
-      statement(`DELETE FROM partner_events WHERE created_at < ?`, cutoff),
-    ]);
-  }
-
-  async floor(): Promise<number> {
-    const [row] = await this.db.all<{ value: number }>(`SELECT value FROM partner_event_state WHERE key = 'floor'`);
+  /** When the log was last pruned, in milliseconds, or 0. */
+  async prunedAt(): Promise<number> {
+    const [row] = await this.db.all<{ value: number }>(`SELECT value FROM partner_event_state WHERE key = 'pruned_at'`);
     return row?.value ?? 0;
   }
 
-  /** The newest seq: where "from now" is. */
-  async newest(): Promise<number> {
-    const [row] = await this.db.all<{ seq: number | null }>(`SELECT max(seq) AS seq FROM partner_events`);
-    return row?.seq ?? 0;
+  /**
+   * Forgets what is older than a week, remembering for each recipient how far, so a cursor from before it
+   * is told it was truncated, and the addresses nobody subscribes to any more.
+   */
+  async prune(now: number): Promise<void> {
+    const cutoff = new Date(now - RETENTION_MS).toISOString();
+    await this.db.batch([
+      statement(
+        `UPDATE partner_event_counters SET floor = max(floor, coalesce((SELECT max(rseq) FROM partner_events AS e WHERE e.recipient_id = partner_event_counters.recipient_id AND e.created_at < ?), 0))`,
+        cutoff,
+      ),
+      statement(`DELETE FROM partner_events WHERE created_at < ?`, cutoff),
+      statement(
+        `DELETE FROM partner_event_endpoints WHERE verified_at < ? AND NOT EXISTS (SELECT 1 FROM partner_event_subscriptions AS s WHERE s.principal_id = partner_event_endpoints.principal_id AND s.url = partner_event_endpoints.url)`,
+        new Date(now - 24 * 60 * 60 * 1000).toISOString(),
+      ),
+      statement(`INSERT INTO partner_event_state (key, value) VALUES ('pruned_at', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value`, now),
+    ]);
   }
 
-  /** The first seq at or after the time `cutoff` (ISO), minus one: a cursor that replays no more than that far back. */
-  async seqBefore(cutoff: string): Promise<number> {
-    const [row] = await this.db.all<{ seq: number | null }>(`SELECT max(seq) AS seq FROM partner_events WHERE created_at < ?`, cutoff);
-    return row?.seq ?? 0;
+  /** The newest event `recipientId` has forgotten. */
+  async floor(recipientId: string): Promise<number> {
+    const [row] = await this.db.all<{ floor: number }>(`SELECT floor FROM partner_event_counters WHERE recipient_id = ?`, recipientId);
+    return row?.floor ?? 0;
   }
 
-  /** The events after `seq` for `recipientId` of `name`, for `pair` if one is given, oldest first. */
-  async after(recipientId: string, name: EventName, pair: string | null, seq: number, limit: number): Promise<EventRow[]> {
+  /** `recipientId`'s newest event: where "from now" is. */
+  async newest(recipientId: string): Promise<number> {
+    const [row] = await this.db.all<{ last: number }>(`SELECT last FROM partner_event_counters WHERE recipient_id = ?`, recipientId);
+    return row?.last ?? 0;
+  }
+
+  /** The newest of `recipientId`'s events from before the time `cutoff` (ISO), or 0: a cursor that replays no more than that far back. */
+  async seqBefore(recipientId: string, cutoff: string): Promise<number> {
+    const [row] = await this.db.all<{ rseq: number | null }>(`SELECT max(rseq) AS rseq FROM partner_events WHERE recipient_id = ? AND created_at < ?`, recipientId, cutoff);
+    return row?.rseq ?? 0;
+  }
+
+  /** The events after `rseq` for `recipientId` of `name`, for `pair` if one is given, oldest first. */
+  async after(recipientId: string, name: EventName, pair: string | null, rseq: number, limit: number): Promise<EventRow[]> {
     return this.db.all<EventRow>(
-      `SELECT * FROM partner_events WHERE seq > ? AND ${MATCH} ORDER BY seq LIMIT ?`,
-      seq,
+      `SELECT * FROM partner_events WHERE rseq > ? AND ${MATCH} ORDER BY rseq LIMIT ?`,
+      rseq,
       recipientId,
       name,
       pair,

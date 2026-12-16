@@ -1,10 +1,11 @@
 import { signWebhook, sameText } from "./webhook-signing";
+import { EventsError } from "./types";
 import { checkWebhookHost } from "./webhook-url";
 
 // Sending one signed webhook: Standard Webhooks headers, the address checked first, no redirects, a
 // deadline and what came of it as the spec's categories name it.
 
-export const DELIVERY_TIMEOUT_MS = 10_000;
+export const DELIVERY_TIMEOUT_MS = 5_000;
 const MAX_ANSWER_BYTES = 4096;
 
 export type DeliveryOutcome =
@@ -25,8 +26,9 @@ export async function postSigned({ url, secret, subscriptionId, id, body }: Webh
   const target = new URL(url);
   try {
     await checkWebhookHost(target.hostname.replace(/\.$/, ""));
-  } catch {
-    return { ok: false, retry: false, error: "connection_refused" };
+  } catch (error) {
+    // Only a name that resolved to a private address is final: a resolver that failed to answer is tried again.
+    return { ok: false, retry: error instanceof EventsError && error.data?.reason === "unresolved", error: "connection_refused" };
   }
   const timestamp = Math.floor(Date.now() / 1000);
   try {

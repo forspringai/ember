@@ -1347,7 +1347,7 @@ export class Workspace extends DurableObject<Env> {
     void ctx.blockConcurrencyWhile(() => this.wall.load());
     this.outside = new OutsideStore(this.db);
     this.reports = new ReportStore(this.db);
-    this.eventsLayer = new PartnerEvents({ db: this.db, secret: env.SESSION_SECRET });
+    this.eventsLayer = new PartnerEvents({ db: this.db, secret: env.SESSION_SECRET, messages: (roomId, ids) => env.CHAT_ROOM.getByName(roomId).messagesWithIds(roomId, ids) });
     // The outbox can hold revocations with no alarm set for them: the Workspace can stop after saving a
     // change but before setting the alarm, and an alarm that keeps failing is given up. So it looks
     // whenever it starts, before answering anything. A failure is only logged; the next change that

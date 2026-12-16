@@ -3,13 +3,14 @@ import { ACTIVE } from "../../workspace-store";
 import type { AgentId, EventMessage, EventName } from "./types";
 
 // Who hears of what, and what each may see: the two decisions MCP Events leaves to the rest of the
-// product. This is the narrow interface the partner role (agents with an owner and the wall) and the
-// paired rooms (who is tagged, and which room is an Agents tab) replace or extend, with `setEventPolicy`.
-// The default goes by room membership alone, which is also the least any replacement may allow:
+// product. This is the narrow interface the paired rooms replace or extend, with `setEventPolicy`.
+// The default is safe: it fires nothing it cannot tie to the agent's owner, and it never lets in what
+// membership keeps out, whatever a replacement says (`isMember`, which the events layer asks itself):
 //
 // - `eventRecipients(message, type)` says whom `message` is an event of `type` for.
 // - `canSeeRoom(agentId, roomId)` says whether the agent may be told of anything in the room. It is
-//   asked at every read of the log and before every webhook delivery, never once and trusted after.
+//   asked at every read of the log and before every webhook delivery, never once and trusted after, and
+//   always together with `isMember`: a policy can narrow what membership allows, never widen it.
 // - `agentsPairOf(roomId)` says which pair a room is the Agents tab of, if it is one.
 
 export interface EventPolicy {
@@ -23,18 +24,33 @@ export type MakeEventPolicy = (db: Db) => EventPolicy;
 
 const idsOf = (rows: Array<{ user_id: string }>) => rows.map((row) => row.user_id);
 
-/** Membership alone: mentioned people and a DM's other people, who are active members of the room. */
+/** Whether `agentId` is an active member of `roomId`: the floor under any policy. */
+export async function isMember(db: Db, agentId: AgentId, roomId: string): Promise<boolean> {
+  const rows = await db.all(
+    `SELECT 1 FROM memberships JOIN users ON users.id = memberships.user_id AND users.status = ${ACTIVE} WHERE memberships.room_id = ? AND memberships.user_id = ?`,
+    roomId,
+    agentId,
+  );
+  return rows.length > 0;
+}
+
+/**
+ * Safe by default: an agent is told of a message only when the person who wrote it is the agent's owner
+ * (`users.owner_id`), in a room it is a member of: mentioned in it (message.mentioned), or the other side
+ * of a DM (message.direct). Nothing for a person with no owner, nor for what someone else says, and
+ * nothing at all for agents.message and task.handoff, which the paired rooms say who gets.
+ */
 export const membershipPolicy: MakeEventPolicy = (db) => ({
   async eventRecipients(message, type) {
     if (type === "message.mentioned") {
       if (message.mentionIds.length === 0) return [];
       return idsOf(
         await db.all<{ user_id: string }>(
-          `SELECT memberships.user_id FROM memberships JOIN users ON users.id = memberships.user_id AND users.status = ${ACTIVE}
-             WHERE memberships.room_id = ? AND memberships.user_id <> ? AND memberships.user_id IN (SELECT value FROM json_each(?))`,
+          `SELECT memberships.user_id FROM memberships JOIN users ON users.id = memberships.user_id AND users.status = ${ACTIVE} AND users.owner_id = ?3
+             WHERE memberships.room_id = ?1 AND memberships.user_id <> ?3 AND memberships.user_id IN (SELECT value FROM json_each(?2))`,
           message.roomId,
-          message.senderId,
           JSON.stringify(message.mentionIds),
+          message.senderId,
         ),
       );
     }
@@ -42,24 +58,16 @@ export const membershipPolicy: MakeEventPolicy = (db) => ({
       if (message.roomKind !== "direct") return [];
       return idsOf(
         await db.all<{ user_id: string }>(
-          `SELECT memberships.user_id FROM memberships JOIN users ON users.id = memberships.user_id AND users.status = ${ACTIVE}
-             WHERE memberships.room_id = ? AND memberships.user_id <> ?`,
+          `SELECT memberships.user_id FROM memberships JOIN users ON users.id = memberships.user_id AND users.status = ${ACTIVE} AND users.owner_id = ?2
+             WHERE memberships.room_id = ?1 AND memberships.user_id <> ?2`,
           message.roomId,
           message.senderId,
         ),
       );
     }
-    // Which room is an Agents tab, and which message hands a job over, is the paired rooms' to say.
     return [];
   },
-  async canSeeRoom(agentId, roomId) {
-    const rows = await db.all(
-      `SELECT 1 FROM memberships JOIN users ON users.id = memberships.user_id AND users.status = ${ACTIVE} WHERE memberships.room_id = ? AND memberships.user_id = ?`,
-      roomId,
-      agentId,
-    );
-    return rows.length > 0;
-  },
+  canSeeRoom: (agentId, roomId) => isMember(db, agentId, roomId),
   async agentsPairOf() {
     return null;
   },
@@ -67,7 +75,7 @@ export const membershipPolicy: MakeEventPolicy = (db) => ({
 
 let make: MakeEventPolicy = membershipPolicy;
 
-/** Replaces the policy, for the partner role and the paired rooms; with nothing, back to membership alone. */
+/** Replaces the policy, for the paired rooms; with nothing, back to the default. */
 export function setEventPolicy(replacement: MakeEventPolicy = membershipPolicy): void {
   make = replacement;
 }

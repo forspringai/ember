@@ -29,6 +29,8 @@ export async function checkWebhookHost(host: string, lookup: (host: string) => P
   try {
     await checkHost(host, lookup);
   } catch (error) {
-    throw new EventsError(ERROR_CODES.InvalidParams, error instanceof Error ? error.message.replace(/ via .*/, "") : "delivery.url does not resolve to a public address", { reason: "not_public" });
+    const message = error instanceof Error ? error.message.replace(/ via .*/, "") : "delivery.url does not resolve to a public address";
+    // A name that would not resolve may resolve later; one that resolved to a private address is refused for good.
+    throw new EventsError(ERROR_CODES.InvalidParams, message, { reason: message.startsWith("Host could not be resolved") ? "unresolved" : "not_public" });
   }
 }
