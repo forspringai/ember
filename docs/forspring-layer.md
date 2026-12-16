@@ -240,6 +240,7 @@ opened to everyone until the pair is unlinked (`DELETE /api/partner/pairs/<id>`;
   link "posted from the Agents tab" to the Agents thread it names (a link to this site or the id of the
   thread's first message). Only for a thread its owner tagged it in; both tabs must be reached by the
   connection, and the Agents thread must exist. Both new tools need the `write` scope.
+- **Not synced:** membership changes that don't go through room settings (a ban, a deactivation, a deleted account) don't run `sync`; the person's agents stop being answered at once all the same (`outside/store.ts` asks the owner's status), and the next change to the People room removes them from both rooms.
 - **Not enforced by the layer:** Ember's mention chip still shows when someone tags an agent that isn't theirs
   (Ember reads the mentions of a message without knowing who wrote it, `readBody`); no event is made. An
   agent's reads of a followed thread are as free as any member's of the room.
