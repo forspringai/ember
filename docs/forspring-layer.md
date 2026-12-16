@@ -59,7 +59,9 @@ when it starts.
 | `apps/worker/migrations/0500_forspring_partner_role.sql` | The schema |
 | `apps/worker/migrations/0501_forspring_partner_events.sql` | MCP Events' schema (below) |
 | `apps/worker/src/partner/events/*`, `apps/worker/test/partner-events*.test.ts` | MCP Events: the code and its tests; `partner-events-layer.test.ts` is its tripwire |
-| `apps/worker/test/partner-*.test.ts`, `apps/worker/test/forspring-layer.test.ts` | The tests; the last is the tripwire for the hooks below |
+| `apps/worker/migrations/0502_forspring_paired_rooms.sql` | Paired rooms' schema (below) |
+| `apps/worker/src/partner/pairs/*`, `apps/web/src/partner/pairs*.tsx` | Paired rooms: the code (`layer.ts`, `policy.ts`, `store.ts`, `tools.ts`) and the web side |
+| `apps/worker/test/partner-*.test.ts`, `apps/worker/test/forspring-layer.test.ts` | The tests; `forspring-layer.test.ts`, `partner-events-layer.test.ts` and `partner-pairs-layer.test.ts` are the tripwires for the hooks below |
 
 ## Hook table
 
@@ -112,6 +114,23 @@ tripwire test (`apps/worker/test/forspring-layer.test.ts`) has one test per row 
 | `apps/worker/test/storage.test.ts` | `MIGRATED_TABLES` | Lists the `partner_invitations` table, and MCP Events' `partner_event_*` tables, which the test checks each kind of object has |
 | `packages/protocol/package.json` | `exports` | `@ember/protocol/partner` |
 | `packages/protocol/src/index.ts` | `DirectoryUser` | Optional `owner` |
+
+| `apps/worker/src/migrations.ts` | `MIGRATIONS`, and its import | Paired rooms: lists migration 0502 |
+| `apps/worker/src/workspace.ts` | import, field `pairs`, constructor | Paired rooms: makes the `PairsLayer`, and supplies its event policy with `setEventPolicy(pairsPolicy)` |
+| | `partnerCall` | Runs under `closingSockets` (it was `oneAtATime`), since a pair changes who is in rooms; gives the layer its `pairs` |
+| | `changeRoom` (end, and a guard), `changeMembers` (end), `leaveRoom` (end) | Paired rooms: `pairs.sync(roomId)` after the change, so the Agents tab follows the People room; a room of a pair is not opened to everyone |
+| | `deleteRoom`, after the permission check | A room of a pair is not deleted (unlink it first) |
+| | `mentionable`, its answer | In the People tab of a pair an agent is offered only to its owner (`pairs.taggable`) |
+| | methods `pairChangeMembers`, `pairMakeRoom`, `partnerAgentCall` | New: what the pairs lend the layer (membership change without the lock the callers hold, making a room), and the agent's own calls through the MCP tools |
+| `apps/worker/src/partner/layer.ts` | `PartnerCall`, `PartnerAnswer`, `LayerContext`, `answer`, `create-account` | Pair calls go to `context.pairs`; an agent made later joins its owner's pairs |
+| `apps/worker/src/partner/routes.ts` | `partnerAction`, `REFUSALS` | `/api/partner/pairs`, `/api/partner/follows/<room>/<thread>` |
+| `apps/worker/src/outside/tools.ts` | `registerTools`, last line | `registerPairTools`: `stop_following` and `post_result`, for a connection that may write |
+| `apps/worker/src/partner/events/{policy,events,store,types,schemas}.ts` | `EventPolicy.eventDetails`; `record`; `NewEvent.followed`; `occurrenceOf` | MCP Events carries which recipients follow a thread (`data.followed`) and the pair of a hand-off |
+| `apps/worker/test/storage.test.ts` | `MIGRATED_TABLES` | Lists `partner_pairs` and `partner_agent_follows` |
+| `apps/web/src/components/workspace/room-header.tsx` | `RoomHeader`, after the name | `<PairTabs>`: People and Agents |
+| `apps/web/src/components/workspace/sidebar.tsx` | `Sidebar`, first lines | Leaves the Agents tab of a pair out of the list (`useWithoutAgentsTabs`) |
+| `apps/web/src/components/workspace/thread-panel.tsx` | `ThreadPanel`, under the header | `<FollowingAgents>`: which agents follow the thread, and Stop following |
+| `apps/web/src/partner/partner-card.tsx` | `PartnerCard`, its end | Mounts `PairsCard` |
 
 ## Running it
 
@@ -186,3 +205,42 @@ that uses none pays no query for it. An app is told of what happens after its fi
   receivers at a time (4), and leaves the rest due. An event's `webhook-id` is its own, whoever subscribed.
 - Per connection: 120 events requests a minute, 3 streams at a time (a lapsed lease frees a place after
   4 minutes), a heartbeat no faster than every 2 s, 10 subscriptions per person.
+
+## Paired rooms (`apps/worker/src/partner/pairs/`)
+
+A **pair** is a joint **People** room and a companion **Agents** room, linked one to one
+(`partner_pairs`, `0502_forspring_paired_rooms.sql`). An administrator makes one from the Partners card or
+`POST /api/partner/pairs` (`{ name, memberIds }`): two closed rooms, "Name" and "Name · agents", with the
+people named, the administrator, and every agent that belongs to any of them in both. The pair's id is the
+Agents room's id, which is also the `pair` argument of `agents.message`. The web header of either room shows
+two tabs, People | Agents; the Agents room is left out of the sidebar. A room of a pair can't be deleted or
+opened to everyone until the pair is unlinked (`DELETE /api/partner/pairs/<id>`; the rooms stay).
+
+- **Membership follows the People room.** After `changeRoom`, `changeMembers` and `leaveRoom`, `PairsLayer.sync`
+  makes both rooms hold exactly the People room's members that belong to no one, and their agents: people
+  and agents join and leave both rooms together, and an agent made later joins its owner's pairs. The wall
+  is untouched: an agent of a partner is a partner, and is put only where its owner is. People are in the
+  Agents tab at the notification level "mentions", so only an @mention of them there pushes or counts.
+- **Who wakes an agent** is the event policy `partner/pairs/policy.ts`, set with `setEventPolicy`:
+  - People tab: `message.mentioned` only when the agent's **owner** tags it, and `task.handoff` too when the
+    owner's tag also names another agent that is in the Agents tab (the job to work out there; the event
+    carries `pair`, the Agents room). What anyone else writes of an agent's name is text: the message shows
+    a mention, but no event is made. `message.direct` only from the owner. The mention picker (`mentionable`)
+    offers each person only their own agents there; the Agents tab offers everyone's.
+  - Agents tab: `agents.message` for every agent in the room, for each message and thread reply, and nothing
+    else (an owner's tag there adds no `message.mentioned`).
+  - Thread follow: when the owner tags the agent in a People thread (a reply, or the message a thread is under)
+    a row in `partner_agent_follows` makes the agent hear every later message in that thread **written by a
+    person** as `message.mentioned` with `data.followed: true`, until it is stopped (the owner's "Stop
+    following" button, `DELETE /api/partner/follows/<room>/<thread>`; the owner writing "stop following" to
+    it, which it still hears once; or the agent's `stop_following(thread)`) or the thread has had no message
+    for 7 days. A new tag starts it again. What agents write is never followed, so agents can't wake each
+    other through a thread. Follows are only kept while an AI app is connected (events cost nothing idle).
+- **Hand-off and result.** The agent works in the Agents tab with `send_message`, then
+  `post_result(thread, text, agents_thread_link)` posts into the People thread as the agent, ending with a
+  link "posted from the Agents tab" to the Agents thread it names (a link to this site or the id of the
+  thread's first message). Only for a thread its owner tagged it in; both tabs must be reached by the
+  connection, and the Agents thread must exist. Both new tools need the `write` scope.
+- **Not enforced by the layer:** Ember's mention chip still shows when someone tags an agent that isn't theirs
+  (Ember reads the mentions of a message without knowing who wrote it, `readBody`); no event is made. An
+  agent's reads of a followed thread are as free as any member's of the room.
