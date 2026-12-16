@@ -20,8 +20,8 @@ const form = (fields: Record<string, string>) => ({ method: "POST", headers: { "
 async function connected(session: Session, account?: string): Promise<string> {
   const registered = await api("/oauth/register", { method: "POST", headers: { "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.9" }, body: JSON.stringify({ client_name: "Claude", redirect_uris: [BACK] }) });
   const clientId = ((await registered.json()) as { client_id: string }).client_id;
-  const ask = { responseType: "code", clientId, redirectUri: BACK, state: "kept", codeChallenge: challenge, codeChallengeMethod: "S256", scope: "read write", resource: MCP };
-  const answered = await api("/api/outside/answers", { method: "POST", headers: as(session), body: JSON.stringify({ ask, allow: true, ...(account && { as: account }) }) });
+  const ask = { responseType: "code", clientId, redirectUri: BACK, state: "kept", codeChallenge: challenge, codeChallengeMethod: "S256", scope: "read write private", resource: MCP };
+  const answered = await api("/api/outside/answers", { method: "POST", headers: as(session), body: JSON.stringify({ ask, allow: true, with: ["private"], ...(account && { as: account }) }) });
   expect(answered.status, await answered.clone().text()).toBe(200);
   const code = new URL(((await answered.json()) as OutsideAnswered).redirectTo).searchParams.get("code")!;
   const exchanged = await api("/oauth/token", form({ grant_type: "authorization_code", client_id: clientId, code, code_verifier: VERIFIER, redirect_uri: BACK, resource: MCP }));
