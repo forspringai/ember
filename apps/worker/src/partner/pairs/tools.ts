@@ -17,8 +17,10 @@ const NOT_YOURS = "That isn't a thread your owner tagged you in. Its id is the `
 export const messageLink = (roomId: string, messageId: string) => `/rooms/${encodeURIComponent(roomId)}/@${encodeURIComponent(messageId)}`;
 
 /** The id of the message a link to a thread in the Agents tab names, or what was given if it is an id. */
-function messageIdOf(given: string, agentsRoomId: string): string | null {
+function messageIdOf(given: string, agentsRoomId: string, origin: string | null): string | null {
   const trimmed = given.trim();
+  // A link to another site is no link to the Agents tab.
+  if (/^https?:/i.test(trimmed) && origin !== null && new URL(trimmed).origin !== origin) return null;
   const found = trimmed.match(/\/rooms\/([^/?#]+)\/(?:[^/?#]+\/)*@([^/?#]+)/);
   if (found) {
     try {
@@ -47,7 +49,8 @@ async function postResult(env: Env, access: OutsideAccess, { thread, text, agent
   const target = await workspace(env).partnerAgentCall(access, { op: "result", threadId: thread, ...(roomId !== undefined && { roomId }) });
   if (!target.ok) throw new Refused(target.error);
   if (!("peopleRoomId" in target)) throw new Refused(NOT_YOURS);
-  const agentsMessage = messageIdOf(link, target.agentsRoomId);
+  const origin = access.resource === null ? null : new URL(access.resource).origin;
+  const agentsMessage = messageIdOf(link, target.agentsRoomId, origin);
   if (!agentsMessage) throw new Refused("`agents_thread_link` has to be a link to a thread in this pair's Agents tab, or the id of the message it is under.");
   // The agent has to be in both rooms, and the thread has to be there.
   const readable = new Set((await workspace(env).outsideReadable(access)).map(({ id }) => id));
@@ -55,12 +58,15 @@ async function postResult(env: Env, access: OutsideAccess, { thread, text, agent
   if (!(await env.CHAT_ROOM.getByName(target.agentsRoomId).botThread(target.agentsRoomId, agentsMessage))) throw new Refused("The Agents tab has no thread under that message.");
   const sender = await workspace(env).outsideSender(access, target.peopleRoomId);
   if (sender === "limited") throw new Refused(SENDING_TOO_FAST);
-  const markup = markdownHtml(`${text.trim()}\n\n[posted from the Agents tab](${messageLink(target.agentsRoomId, agentsMessage)})`);
+  // A link in a message is only one with an address (a path alone is left as text), so it is made from the one the app connected to.
+  const path = messageLink(target.agentsRoomId, agentsMessage);
+  const address = origin === null ? path : `${origin}${path}`;
+  const markup = markdownHtml(`${text.trim()}\n\n[posted from the Agents tab](${address})`);
   if (markup.length > MAX_MESSAGE_HTML_LENGTH) throw new Refused(MESSAGE_TOO_LONG);
   const sent = sender && (await env.CHAT_ROOM.getByName(target.peopleRoomId).createOutsideMessage(target.peopleRoomId, sender, markup, target.threadId));
   if (!sent) throw new Refused("The People tab doesn't take it: this connection is no longer in it.");
   if (typeof sent === "string") throw new Refused(sent);
-  return { posted: sent.id, thread, agents_thread: messageLink(target.agentsRoomId, agentsMessage) };
+  return { posted: sent.id, thread, agents_thread: address };
 }
 
 interface Tool {

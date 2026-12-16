@@ -4,7 +4,7 @@ import { as } from "./partner-support";
 import { called, eventsAfter, eventsOnceCaughtUp, isIn, makePair, membersOf, mention, startAt, world, write } from "./partner-pairs-support";
 import { rpc } from "./partner-events-support";
 import { agentWithApp } from "./partner-events-support";
-import { api, freshDeploy, roomSql, workspaceSql } from "./support";
+import { api, freshDeploy, origin, roomSql, workspaceSql } from "./support";
 
 // Paired rooms (docs/forspring-layer.md): a People room with its Agents tab, whose membership follows the
 // People room's; who wakes an agent (only its owner's tag in the People tab, every message in the Agents
@@ -59,7 +59,7 @@ describe("a pair of rooms", () => {
     expect((await api(`/api/rooms/${alpha.peopleRoomId}`, { method: "DELETE", headers: as(ada) })).status).toBe(403);
     expect((await api(`/api/rooms/${alpha.agentsRoomId}`, { method: "PATCH", headers: as(ada), body: JSON.stringify({ kind: "open" }) })).status).toBe(403);
     expect((await api(`/api/partner/pairs/${alpha.id}`, { method: "DELETE", headers: as(ada) })).status).toBe(200);
-    expect((await api(`/api/rooms/${alpha.agentsRoomId}`, { method: "DELETE", headers: as(ada) })).status).toBe(200);
+    expect((await api(`/api/rooms/${alpha.agentsRoomId}`, { method: "DELETE", headers: as(ada) })).status).toBe(204);
   });
 });
 
@@ -92,7 +92,7 @@ describe("membership follows the People room", () => {
 
   it("puts a member who leaves the People room by their own choice out of the Agents tab too", async () => {
     const { bea, alpha, beaAgent } = w;
-    expect((await api(`/api/rooms/${alpha.peopleRoomId}/leave`, { method: "POST", headers: as(bea) })).status).toBe(200);
+    expect((await api(`/api/rooms/${alpha.peopleRoomId}/membership`, { method: "DELETE", headers: as(bea) })).status).toBe(200);
     for (const room of [alpha.peopleRoomId, alpha.agentsRoomId]) {
       expect(await isIn(bea.user.id, room)).toBe(false);
       expect(await isIn(beaAgent.agent.user.id, room)).toBe(false);
@@ -215,6 +215,7 @@ describe("following a thread", () => {
     const cursor = await startAt(patAgent.app, "message.mentioned");
     const root = await write(bea, alpha.peopleRoomId, "thread");
     await write(pat, alpha.peopleRoomId, `${mention(patAgent.agent.user)} look`, root.id);
+    await vi.waitFor(async () => expect(await workspaceSql("SELECT count(*) AS n FROM partner_agent_follows")).toEqual([{ n: 1 }]));
     expect(JSON.parse((await called(patAgent.app, "stop_following", { thread: root.id })).text)).toEqual({ stopped: true, thread: root.id });
     await write(bea, alpha.peopleRoomId, "after the stop", root.id);
     const fence = await write(pat, alpha.peopleRoomId, `${mention(patAgent.agent.user)} fence`);
@@ -271,7 +272,7 @@ describe("following a thread", () => {
     await workspaceSql("UPDATE partner_agent_follows SET last_activity_at = ? WHERE thread_id = ?", old(8), quiet.id);
     const lateQuiet = await write(bea, alpha.peopleRoomId, "too late", quiet.id);
     const lateKept = await write(bea, alpha.peopleRoomId, "on time", kept.id);
-    const { events } = await eventsAfter(patAgent.app, "message.mentioned", cursor, 5);
+    const { events } = await eventsAfter(patAgent.app, "message.mentioned", cursor, 4);
     const followed = events.filter(({ data }) => data.followed).map(({ data }) => data.messageId);
     expect(followed).toEqual([touched.id, lateKept.id]);
     expect(followed).not.toContain(lateQuiet.id);
@@ -301,7 +302,7 @@ describe("handing a job to the Agents tab", () => {
     // The agents work it out in the Agents tab.
     const asked = JSON.parse((await called(patAgent.app, "send_message", { room_id: alpha.agentsRoomId, text: "Ada Agent, which dates work for you?" })).text) as { message: { id: string } };
     await called(cos.app, "send_message", { room_id: alpha.agentsRoomId, text: "The 14th or the 21st", thread_id: asked.message.id });
-    const link = `/rooms/${alpha.agentsRoomId}/@${asked.message.id}`;
+    const link = `${origin}/rooms/${alpha.agentsRoomId}/@${asked.message.id}`;
     const posted = await called(patAgent.app, "post_result", { thread: job.id, text: "Delivery on the **14th**.", agents_thread_link: link });
     expect(posted.isError, posted.text).toBeFalsy();
     const history = (await called(patAgent.app, "read_thread", { room_id: alpha.peopleRoomId, message_id: job.id })).text;
@@ -321,14 +322,15 @@ describe("handing a job to the Agents tab", () => {
     const job = await write(pat, alpha.peopleRoomId, `${mention(patAgent.agent.user)} work it out`);
     await vi.waitFor(async () => expect(await workspaceSql("SELECT count(*) AS n FROM partner_agent_follows")).toEqual([{ n: 1 }]));
     const inAgents = JSON.parse((await called(patAgent.app, "send_message", { room_id: alpha.agentsRoomId, text: "working" })).text) as { message: { id: string } };
-    const link = `/rooms/${alpha.agentsRoomId}/@${inAgents.message.id}`;
+    const link = `${origin}/rooms/${alpha.agentsRoomId}/@${inAgents.message.id}`;
     const refused = async (given: Record<string, unknown>, app = patAgent.app) => {
       const answer = await called(app, "post_result", given);
       expect(answer.isError, answer.text).toBe(true);
       return answer.text;
     };
     expect(await refused({ thread: elsewhere.id, text: "x", agents_thread_link: link })).toContain("isn't a thread your owner tagged you in");
-    expect(await refused({ thread: job.id, text: "x", agents_thread_link: `/rooms/${beta.agentsRoomId}/@${inAgents.message.id}` })).toContain("has to be a link to a thread in this pair's Agents tab");
+    expect(await refused({ thread: job.id, text: "x", agents_thread_link: `${origin}/rooms/${beta.agentsRoomId}/@${inAgents.message.id}` })).toContain("has to be a link to a thread in this pair's Agents tab");
+    expect(await refused({ thread: job.id, text: "x", agents_thread_link: `https://elsewhere.example/rooms/${alpha.agentsRoomId}/@${inAgents.message.id}` })).toContain("has to be a link to a thread in this pair's Agents tab");
     expect(await refused({ thread: job.id, text: "x", agents_thread_link: "no-such-message-id" })).toContain("no thread under that message");
     expect(await refused({ thread: job.id, text: "", agents_thread_link: link })).toContain("Give the result");
     // Another partner's agent has no such thread at all.
