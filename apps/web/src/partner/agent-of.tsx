@@ -1,0 +1,62 @@
+import { useContext } from "react";
+import type { DirectoryUser, User } from "@ember/protocol";
+import { Cpu } from "@/components/icons/iconoir";
+import { PeopleContext } from "@/hooks/use-directory";
+import { cn } from "@/lib/utils";
+
+// Agents are visibly distinct from people (docs/forspring-layer.md): an account that belongs to a person, which
+// the people directory gives an `owner`, shows a chip on its avatar's corner and "agent of <owner>" wherever
+// its name is. The words follow the browser's language, Danish or English, as the web app has no other way
+// to choose one.
+
+type Owner = NonNullable<DirectoryUser["owner"]>;
+
+/** The words "agent of <owner>", in Danish for a browser whose language is Danish, and in English for any other. */
+export function agentOf(ownerName: string, language: string = typeof navigator === "undefined" ? "en" : navigator.language): string {
+  return language.toLowerCase().startsWith("da") ? `agent af ${ownerName}` : `agent of ${ownerName}`;
+}
+
+/** Whom `user` belongs to, as the people directory lists them, if they're an account that belongs to a person. */
+export function useOwnerOf(user: Pick<User, "id">): Owner | undefined {
+  return useContext(PeopleContext).get(user.id)?.owner;
+}
+
+/**
+ * "agent of <owner>" after an agent's name, a pill of the ink at 8% with the chip's icon before it, or nothing
+ * for anyone who isn't one. Named by its words for screen readers.
+ */
+export function AgentOfTag({ user, owner: given, className }: { user: Pick<User, "id">; owner?: Owner; className?: string }) {
+  const listed = useOwnerOf(user);
+  const owner = given ?? listed;
+  if (!owner) return null;
+  const words = agentOf(owner.name);
+  return (
+    <span
+      role="img"
+      aria-label={words}
+      className={cn("ms-1 inline-flex max-w-full items-center gap-1 rounded-full bg-foreground/8 px-1.5 align-[1px] text-[11px] leading-4 font-medium whitespace-nowrap text-message-muted", className)}
+    >
+      <Cpu aria-hidden="true" className="size-3 shrink-0" />
+      <span aria-hidden="true" className="truncate">
+        {words}
+      </span>
+    </span>
+  );
+}
+
+/**
+ * The chip on an agent's avatar's corner: Iconoir's chip on the primary color, ringed in the background's so
+ * it reads on any picture and in both themes. The avatar must be `relative`. It's a fraction of the avatar's
+ * size, never under 8px; it's named only where `labelled`, as elsewhere the words beside it say it.
+ */
+export function AgentCorner({ owner, labelled = false }: { owner: Owner; labelled?: boolean }) {
+  return (
+    <span
+      {...(labelled ? { role: "img", "aria-label": agentOf(owner.name) } : { "aria-hidden": true })}
+      data-agent-corner=""
+      className="pointer-events-none absolute -end-[12%] -bottom-[12%] z-[1] grid size-[max(8px,40%)] place-items-center rounded-full bg-primary text-primary-foreground ring-[1.5px] ring-background"
+    >
+      <Cpu className="size-[72%]" />
+    </span>
+  );
+}

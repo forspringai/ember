@@ -28,6 +28,7 @@ import { opensFind } from "@/lib/keyboard";
 import { safeAreaBoundary } from "@/lib/safe-area";
 import { FLAG_LABELS, keepAnswer, modifierTyped, withoutFlag, withoutFromMe, withTypedFilters, type TypedModifier } from "@/lib/search";
 import { cn } from "@/lib/utils";
+import { AgentOfTag } from "@/partner/agent-of";
 import { returnFocus } from "./new-direct-dialog";
 import { UserAvatar } from "./user-avatar";
 
@@ -685,6 +686,7 @@ function OptionContent({ option, search, names, me }: { option: Option; search: 
         <>
           <UserAvatar user={option.person} className="size-5 shrink-0" />
           <span className="truncate">{option.person.id === me.id ? `Me (${me.name})` : option.person.name}</span>
+          <AgentOfTag user={option.person} className="ms-0 min-w-0 shrink" />
         </>
       );
     case "flag": {

@@ -16,6 +16,7 @@ import { apart, inDirectOrder, inSections, inSidebarOrder, isQuietWelcome, marke
 import { cn } from "@/lib/utils";
 import { useWithoutAgentsTabs } from "@/partner/pairs";
 import { AgentBadge, useIsWithAgent } from "./agent-badge";
+import { AgentOfTag } from "@/partner/agent-of";
 import { NavigationIcon } from "./navigation-icon";
 import { opensNewDirect } from "./new-direct-dialog";
 import { PausedMark } from "./paused-mark";
@@ -544,6 +545,9 @@ function DirectRow({ room, meId, current, unreadId, mutedId, hang, onClick }: Di
         <span className="min-w-0 flex-1 truncate">
           <span className="sr-only">Direct message with</span> {members.map((member) => `${nameOf(member)}${member.id === meId ? " (you)" : ""}`).join(", ")}
           {isWithAgent(room) && <AgentBadge className="ms-0.5" />}
+          {members.map((member) => (
+            <AgentOfTag key={member.id} user={member} />
+          ))}
         </span>
         {hang && <HangMark hang={hang} meId={meId} wordsId={inHangId} />}
         {count !== undefined ? <UnreadCount count={count} /> : unreadId && <span aria-hidden="true" className="size-[7px] shrink-0 rounded-full bg-foreground" />}

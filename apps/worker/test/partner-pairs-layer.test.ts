@@ -56,6 +56,13 @@ describe("The paired rooms' hooks into Ember", () => {
     expect(html).toContain("Pat Agent");
   });
 
+  it("workspace.ts / mentionable, index.ts / mentionable: the @ prompt says whom an owned account belongs to, in the reader's language", async () => {
+    const w = await world();
+    const prompt = (language: string) => api(`/api/autocompletable/users?filter=Pat Agent&room_id=${w.alpha.peopleRoomId}`, { headers: { ...as(w.pat), "Accept-Language": language } }).then((response) => response.text());
+    expect(await prompt("en"), lost("mentionable → withOwners", "apps/worker/src/workspace.ts mentionable", "the @ prompt does not say whose agent it offers")).toContain("agent of Pat");
+    expect(await prompt("da-DK,da;q=0.9"), lost("mentionable language", "apps/worker/src/index.ts mentionable", "the @ prompt's words ignore the reader's language")).toContain("agent af Pat");
+  });
+
   it("workspace.ts / constructor setEventPolicy: the pairs' policy decides who is woken", async () => {
     const w = await world();
     const cursor = await startAt(w.patAgent.app, "message.mentioned");

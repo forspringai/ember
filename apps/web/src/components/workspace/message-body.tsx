@@ -8,6 +8,7 @@ import { usePersonCard } from "@/hooks/use-person-card";
 import { roomPath } from "@/hooks/use-route";
 import { RoomsContext } from "@/hooks/use-rooms";
 import { cn } from "@/lib/utils";
+import { AgentOfTag } from "@/partner/agent-of";
 import { CodeBlock } from "./code-block";
 import { markedRanges, matchesIn, SearchMarks, type Matches } from "./search-marks";
 import { AvatarLink, UserAvatar } from "./user-avatar";
@@ -101,6 +102,7 @@ function Mention({ userId, mentions, inLink }: { userId: UserId; mentions: User[
     <span {...opensCard} className="relative inline-flex items-center ps-[calc(1.1em+1ch/3)] leading-[1.1em] font-semibold">
       {inLink ? <UserAvatar user={person} className={avatar} /> : <AvatarLink user={person} reach="none" card className={avatar} />}
       {person.name}
+      <AgentOfTag user={person} />
     </span>
   );
 }

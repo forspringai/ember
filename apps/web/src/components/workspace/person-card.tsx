@@ -16,6 +16,7 @@ import { leaveHang } from "@/lib/hang-store";
 import { safeAreaBoundary } from "@/lib/safe-area";
 import { cn } from "@/lib/utils";
 import { AgentBadge, isAgent } from "./agent-badge";
+import { AgentOfTag } from "@/partner/agent-of";
 import { HangsContext, joinsNoHang, type Hangs } from "./hang-button";
 import { presenceWordsOf } from "./sidebar";
 import { UserAvatar } from "./user-avatar";
@@ -307,6 +308,7 @@ function PersonCard({ user, me, rooms, onMessage, onHang, onLeaveHang }: CardPro
             </PageLink>
             {mine && <span className="font-normal"> (you)</span>}
             {isAgent(person) && <AgentBadge className="ms-1 align-[1px]" />}
+            <AgentOfTag user={person} />
             <PresenceMark user={person} />
           </div>
           {listed?.role === "administrator" && <div className={NOTE}>Administrator</div>}

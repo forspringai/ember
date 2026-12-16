@@ -77,6 +77,8 @@ export const SPECIAL_MENTION_DESCRIPTIONS: Record<SpecialMention, string> = {
 export interface PromptCard extends MentionCard {
   username?: string;
   agent?: boolean;
+  /** For an account that belongs to a person, whom it belongs to (partner layer): the prompt says "agent of <owner>". */
+  owner?: { id: string; name: string };
 }
 
 /**
@@ -86,12 +88,15 @@ export interface PromptCard extends MentionCard {
  * anywhere on someone listed picks them, and screen readers can't reach a link in a list's option, whose
  * content ARIA makes presentational.
  */
-export function mentionPromptItem(person: PromptCard): string {
+export function mentionPromptItem(person: PromptCard, language = "en"): string {
   const name = htmlEscape(person.name);
   const username = person.username ? ` <span class="autocompletable__username">@${htmlEscape(person.username)}</span>` : "";
   const badge = person.agent ? ` <span class="autocompletable__badge">Agent</span>` : "";
+  // Partner layer: whom an account that belongs to a person belongs to, in the reader's language.
+  const words = person.owner ? (language.toLowerCase().startsWith("da") ? "agent af " : "agent of ") + person.owner.name : "";
+  const ownedBy = person.owner ? ` <span class="autocompletable__badge autocompletable__owner" aria-label="${htmlEscape(words)}">${htmlEscape(words)}</span>` : "";
   return `<lexxy-prompt-item search="${name}" sgid="${htmlEscape(mentionSgid(person.id))}">
-  <template type="menu"><span class="autocomplete__item">${avatarTag(person.avatarUrl, person.avatarInvertDark)}<span class="autocompletable__name">${name}</span>${username}${badge}</span></template>
+  <template type="menu"><span class="autocomplete__item">${avatarTag(person.avatarUrl, person.avatarInvertDark)}<span class="autocompletable__name">${name}</span>${username}${badge}${ownedBy}</span></template>
   <template type="editor">${mentionContent(person)}</template>
 </lexxy-prompt-item>
 `;

@@ -8,6 +8,7 @@ import { byName } from "@/lib/people";
 import { cn } from "@/lib/utils";
 import { ListRow } from "./list-row";
 import { AvatarLink } from "./user-avatar";
+import { AgentOfTag } from "@/partner/agent-of";
 
 // The people on workspace settings, as the Membership section groups them: everyone but bots by name,
 // administrators under Admins and members under Members, each group left out while nobody's in it, each
@@ -83,7 +84,7 @@ export function PeopleList({ people, myId, onChangeRole, onRemove }: Props) {
     const mine = person.id === myId;
     const role = changing.get(person.id) ?? person.role;
     return (
-      <ListRow key={person.id} figure={<Avatar person={person} banned={banned} dimmed={banned || suspended} />} name={person.name}>
+      <ListRow key={person.id} figure={<Avatar person={person} banned={banned} dimmed={banned || suspended} />} name={person.name} note={<AgentOfTag user={person} />}>
         {suspended && <span className="shrink-0 text-[0.8em] text-muted-foreground">Membership lapsed</span>}
         {onChangeRole && person.status === "active" && (
           <RoleCrown

@@ -137,6 +137,13 @@ tripwire test (`apps/worker/test/forspring-layer.test.ts`) has one test per row 
 | `apps/worker/src/outside/tools.ts` | `registerTools`, last line; `readRoom`, `readThread`, `searchMessages` | `withSenders` (sender identity for agents); `registerPairTools`: `stop_following` and `post_result`, for an agent's connection that may write |
 | `apps/worker/src/workspace.ts` | `OutsideAccess.agent`, `outsideAccess` | Says a connection is of an agent (an account that belongs to a person), which has the pair tools |
 | `apps/worker/src/partner/events/{policy,events,store,types,schemas}.ts` | `EventPolicy.eventDetails`; `record`; `NewEvent.followed`; `occurrenceOf` | MCP Events carries which recipients follow a thread (`data.followed`) and the pair of a hand-off |
+| `apps/worker/src/workspace.ts` | `mentionable`, its answer | Agents visibly distinct: the owner of an owned account (`withOwners`), which the @ prompt says as "agent of <owner>" |
+| `apps/worker/src/index.ts` | `mentionable`, `mentionPromptItem` call | Agents visibly distinct: passes the reader's `Accept-Language` to the prompt's item |
+| `packages/richtext/src/mentions.ts` | `PromptCard.owner`, `mentionPromptItem` | Agents visibly distinct: `agent of <owner>` / `agent af <owner>` after the name |
+| `apps/web/src/components/workspace/user-avatar.tsx` | `UserAvatar`, `AvatarLink`, `isBot` | Agents visibly distinct: the chip on an owned account's avatar corner (`AgentCorner`); an owned account is round |
+| `apps/web/src/components/workspace/{message-item,message-body,person-card,person-page,people-list,list-row,room-form,sidebar,new-direct-dialog,search-box}.tsx` | the author line, mention chip, card, page, member lists, DM rows, picker, search people | Agents visibly distinct: `AgentOfTag` after the name (`partner/agent-of.tsx`; the web tests in `partner/agent-of.test.tsx` render each place with an owned account and a person) |
+| `apps/web/src/partner/pairs.tsx` | `FollowingAgents` | Agents visibly distinct: `AgentOfTag` after each following agent's name |
+| `apps/web/src/components/icons/iconoir.tsx`, `iconoir/cpu.svg` | `Cpu` | Iconoir's chip, the agent chip's icon |
 | `apps/worker/test/storage.test.ts` | `MIGRATED_TABLES` | Lists `partner_pairs`, `partner_pair_agents` and `partner_agent_follows` |
 | `apps/web/src/components/workspace/room-header.tsx` | `RoomHeader`, after the name | `<PairTabs>`: People and Agents |
 | `apps/web/src/components/workspace/sidebar.tsx` | `Sidebar`, first lines | Leaves the Agents tab of a pair out of the list (`useWithoutAgentsTabs`) |

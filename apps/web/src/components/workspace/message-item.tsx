@@ -14,6 +14,7 @@ import { cardsQuote, dateTimeLabel, lastReplyLabel, timeLabel } from "@/lib/mess
 import { isPending, type PendingMessage } from "@/lib/room-state";
 import { cn } from "@/lib/utils";
 import { AgentBadge, isAgent } from "./agent-badge";
+import { AgentOfTag } from "@/partner/agent-of";
 import { Attachment } from "./attachment";
 import { BotCards } from "./bot-card";
 import { HangShown, HangSummary, HangTile, HangTitle, isLive } from "./hang-message";
@@ -245,6 +246,7 @@ function Author({ user }: { user: User }) {
         </PageLink>
       </strong>
       {isAgent(listed) && <AgentBadge />}
+      <AgentOfTag user={listed} />
     </>
   );
 }

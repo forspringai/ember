@@ -257,6 +257,15 @@ action-text-attachment[content-type~="application/vnd.actiontext.opengraph-embed
   white-space: nowrap;
 }
 
+/* "agent of <owner>" after an owned account's name (partner layer), cut short rather than wrapped. */
+.autocompletable__owner {
+  max-inline-size: 50%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-transform: none;
+  font-weight: 500;
+}
+
 /* A special mention, @here, @channel or @everyone, which has no avatar: only its name, in semibold. */
 .mention.mention--special {
   padding-inline-start: 0 !important;

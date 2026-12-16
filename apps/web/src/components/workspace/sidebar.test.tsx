@@ -963,6 +963,14 @@ describe("Group DMs and DM names", () => {
     expect(within(withAgent!).getByText("Agent")).toHaveAttribute("data-slot", "badge");
     expect(withBot).toHaveAccessibleName("Direct message with Build Bot");
   });
+
+  it("says whose agent an owned account in a DM is, and nothing for a person (partner layer)", () => {
+    const owned: DirectoryUser = { ...agent("u10", "Ada's Agent"), role: "member", owner: { id: ada!.id, name: "Ada" } };
+    renderSidebar({ rooms: [direct("d1", [ada!, owned], false, at(2)), direct("d2", [ada!, grace!], false, at(1))] }, EMBER, [owned]);
+    const [withOwned, withPerson] = directRows();
+    expect(within(withOwned!).getByRole("img", { name: "agent of Ada" })).toBeInTheDocument();
+    expect(within(withPerson!).queryByRole("img", { name: /^agent of/ })).toBeNull();
+  });
 });
 
 describe("Conversations sidebar", () => {
