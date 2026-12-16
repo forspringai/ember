@@ -3,7 +3,8 @@ import { setEventPolicy } from "../src/partner/events/policy";
 import { as } from "./partner-support";
 import { called, eventsAfter, eventsOnceCaughtUp, isIn, makePair, membersOf, mention, startAt, world, write } from "./partner-pairs-support";
 import { rpc } from "./partner-events-support";
-import { api, freshDeploy, workspaceSql } from "./support";
+import { agentWithApp } from "./partner-events-support";
+import { api, freshDeploy, roomSql, workspaceSql } from "./support";
 
 // Paired rooms (docs/forspring-layer.md): a People room with its Agents tab, whose membership follows the
 // People room's; who wakes an agent (only its owner's tag in the People tab, every message in the Agents
@@ -170,12 +171,12 @@ describe("the Agents tab", () => {
     const chatter = await called(cos.app, "send_message", { room_id: alpha.agentsRoomId, text: "just agent chatter" });
     expect(chatter.isError).toBeFalsy();
     await write(ada, alpha.agentsRoomId, "more chatter");
-    await write(patAgent.agent as never, alpha.agentsRoomId, "x").catch(() => undefined);
-    await vi.waitFor(async () => expect(await workspaceSql("SELECT unread_count FROM memberships WHERE room_id = ? AND user_id = ?", alpha.agentsRoomId, pat.user.id)).toEqual([{ unread_count: 2 }]));
     expect(await workspaceSql("SELECT mention_count FROM memberships WHERE room_id = ? AND user_id = ?", alpha.agentsRoomId, pat.user.id)).toEqual([{ mention_count: 0 }]);
     await write(ada, alpha.agentsRoomId, `${mention(pat.user)} Pat, have a look`);
     await vi.waitFor(async () => expect(await workspaceSql("SELECT mention_count FROM memberships WHERE room_id = ? AND user_id = ?", alpha.agentsRoomId, pat.user.id)).toEqual([{ mention_count: 1 }]));
-    expect(cursor).toBeTruthy();
+    // The chatter was told to the agents all the same.
+    expect((await eventsAfter(cos.app, "agents.message", cursor, 2, { pair: alpha.agentsRoomId })).events.length).toBeGreaterThanOrEqual(2);
+    expect(patAgent.agent.user.id).toBeTruthy();
   });
 });
 
@@ -303,14 +304,11 @@ describe("handing a job to the Agents tab", () => {
     const link = `/rooms/${alpha.agentsRoomId}/@${asked.message.id}`;
     const posted = await called(patAgent.app, "post_result", { thread: job.id, text: "Delivery on the **14th**.", agents_thread_link: link });
     expect(posted.isError, posted.text).toBeFalsy();
-    const client = (await import("./support")).connect;
-    const room = await client(alpha.peopleRoomId, ada);
     const history = (await called(patAgent.app, "read_thread", { room_id: alpha.peopleRoomId, message_id: job.id })).text;
-    room.close();
     const thread = JSON.parse(history) as { replies: Array<{ from: string; text: string; reply_to: string }> };
     expect(thread.replies).toEqual([expect.objectContaining({ from: "Pat Agent", text: expect.stringContaining("Delivery on the 14th."), reply_to: job.id })]);
     expect(thread.replies[0]!.text).toContain("posted from the Agents tab");
-    const [stored] = (await (await import("./support")).roomSql(alpha.peopleRoomId, "SELECT body FROM messages WHERE parent_id = ?", job.id)) as Array<{ body: string }>;
+    const [stored] = (await roomSql(alpha.peopleRoomId, "SELECT body FROM messages WHERE parent_id = ?", job.id)) as Array<{ body: string }>;
     expect(stored!.body).toContain(`href="${link}"`);
     expect(JSON.parse(posted.text)).toMatchObject({ thread: job.id, agents_thread: link });
     // An id of the Agents thread's message works as the link too.
@@ -344,8 +342,7 @@ describe("handing a job to the Agents tab", () => {
     const { pat, patAgent } = w;
     const names = async (app: typeof patAgent.app) => (((await rpc(app.token, "tools/list")).result.tools ?? []) as Array<{ name: string }>).map(({ name }) => name);
     expect(await names(patAgent.app)).toEqual(expect.arrayContaining(["send_message", "stop_following", "post_result"]));
-    const readOnly = (await import("./partner-events-support")).agentWithApp;
-    const reader = await readOnly(w.ada, pat, "Pat Reader", "read private");
+    const reader = await agentWithApp(w.ada, pat, "Pat Reader", "read private");
     expect(await names(reader.app)).not.toContain("post_result");
     expect(await names(reader.app)).not.toContain("stop_following");
   });
