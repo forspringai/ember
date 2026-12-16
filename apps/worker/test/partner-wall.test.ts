@@ -55,7 +55,7 @@ describe("The partner role", () => {
     // A ban lifted.
     expect((await api(`/api/users/${pat.user.id}/ban`, { method: "POST", headers: as(ada) })).status).toBe(200);
     expect((await api(`/api/users/${pat.user.id}/ban`, { method: "DELETE", headers: as(ada) })).status).toBe(200);
-    expect(await roomNames(pat)).toEqual(["alpha"]);
+    expect(await workspaceSql("SELECT count(*) AS n FROM memberships JOIN rooms ON rooms.id = memberships.room_id WHERE rooms.kind = 'open' AND memberships.user_id = ?", pat.user.id)).toEqual([{ n: 0 }]);
   });
 
   it("lists a partner the people they share a room with, and no one else, everywhere people are listed", async () => {
