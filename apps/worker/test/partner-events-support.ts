@@ -73,6 +73,8 @@ export async function connectApp(session: Session, scope = "read private", accou
   });
   expect(exchanged.status, await exchanged.clone().text()).toBe(200);
   const { access_token: token } = (await exchanged.json()) as { access_token: string };
+  // An app that wants events asks what there are, which is when they start being kept for it.
+  expect((await rpc(token, "events/list")).error).toBeUndefined();
   const [{ id }] = (await workspaceSql("SELECT id FROM outside_connections WHERE user_id = ? ORDER BY created_at DESC", account ?? session.user.id)) as [{ id: string }];
   return { session, token, connectionId: id };
 }

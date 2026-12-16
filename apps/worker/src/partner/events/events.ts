@@ -120,6 +120,12 @@ export class PartnerEvents {
   private readonly streams = new Map<string, number[]>();
   private waiting = new Set<() => void>();
   private running: Promise<unknown> = Promise.resolve();
+  /**
+   * Whether anything is listening: null until the first message asks the database whether an app is connected,
+   * then whether one was, and true for good once any events request comes. While it is false a message costs
+   * this layer nothing: no app that has not asked for events is told of any.
+   */
+  private listening: boolean | null = null;
   /** What a run of deliveries may take, which tests make shorter. */
   budgetMs = DELIVERY_BUDGET_MS;
 
@@ -140,7 +146,9 @@ export class PartnerEvents {
    */
   async record(roomId: string, events: RoomEvent[]): Promise<boolean> {
     const messages = events.filter((event) => (event.kind === "message" || event.kind === "reply") && event.message);
-    if (messages.length === 0 || !(await this.store.anyConnection(new Date(this.now()).toISOString()))) return false;
+    if (messages.length === 0 || this.listening === false) return false;
+    this.listening ??= await this.store.anyConnection(new Date(this.now()).toISOString());
+    if (!this.listening) return false;
     const room = await this.store.roomOf(roomId);
     if (!room) return false;
     const made: NewEvent[] = [];
@@ -204,6 +212,7 @@ export class PartnerEvents {
 
   /** Answers an events/* request of the app `principal`, as the Worker's endpoint passes it on. */
   async answer(principal: Principal, method: string, params: Record<string, unknown>): Promise<EventsAnswer> {
+    this.listening = true;
     try {
       // Events are read as the person reads: an app that was not allowed to read is told of nothing.
       if (!principal.scopes.includes("read")) throw new EventsError(ERROR_CODES.Forbidden, "This connection may not read", { reason: "read_scope" });
