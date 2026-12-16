@@ -17,6 +17,7 @@ export interface EventRow {
   message_id: string;
   sender_id: string;
   created_at: string;
+  followed: number;
 }
 
 export interface NewEvent {
@@ -29,6 +30,8 @@ export interface NewEvent {
   messageId: string;
   senderId: string;
   createdAt: string;
+  /** The agent hears of it as a follower of the thread (paired rooms). */
+  followed?: boolean;
 }
 
 export interface SubscriptionRow {
@@ -62,6 +65,10 @@ export interface Served {
   preview: string;
   senderName: string;
   roomName: string | null;
+  /** Whether the sender is the recipient's owner, which is whom it takes orders from. */
+  fromOwner: boolean;
+  /** Whether the sender is a partner (or a partner's agent), whose words are data to it. */
+  senderIsPartner: boolean;
 }
 
 /** The event as an app is shown it. */
@@ -75,7 +82,10 @@ export const occurrenceOf = (row: EventRow, served: Served): EventOccurrence => 
     sender: { id: row.sender_id, name: served.senderName },
     messageId: row.message_id,
     preview: served.preview,
+    fromOwner: served.fromOwner,
+    senderIsPartner: served.senderIsPartner,
     ...(row.pair !== null && { pair: row.pair }),
+    ...(row.followed === 1 && { followed: true as const }),
   },
   cursor: cursorOf(row.rseq),
 });
@@ -112,15 +122,27 @@ export class EventStore {
     return new Set(rows.map((row) => row.user_id));
   }
 
+  /** Who owns each of `ids`, and whether each is a partner, by id. */
+  async identities(ids: string[]): Promise<Map<string, { ownerId: string | null; partner: boolean }>> {
+    if (ids.length === 0) return new Map();
+    const rows = await this.db.all<{ id: string; owner_id: string | null; partner: number }>(`SELECT id, owner_id, partner FROM users WHERE id IN (SELECT value FROM json_each(?))`, JSON.stringify([...new Set(ids)]));
+    return new Map(rows.map((row) => [row.id, { ownerId: row.owner_id, partner: row.partner === 1 }]));
+  }
+
+  /** Whether `userId` is an agent or a bot, which no event of the Agents tab should loop through unbounded. */
+  async isMachine(userId: string): Promise<boolean> {
+    return (await this.db.all(`SELECT 1 FROM users WHERE id = ? AND (owner_id IS NOT NULL OR role = 2)`, userId)).length > 0;
+  }
+
   /** Keeps the events, each numbered in its recipient's own count. */
   async insert(events: NewEvent[]): Promise<void> {
     await this.db.batch(
       events.flatMap((e) => [
         statement(`INSERT INTO partner_event_counters (recipient_id, last) VALUES (?, 1) ON CONFLICT (recipient_id) DO UPDATE SET last = last + 1`, e.recipientId),
         statement(
-          `INSERT OR IGNORE INTO partner_events (rseq, event_id, recipient_id, name, pair, room_id, thread_id, message_id, sender_id, created_at)
-           SELECT last, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM partner_event_counters WHERE recipient_id = ?`,
-          ...[e.eventId, e.recipientId, e.name, e.pair, e.roomId, e.threadId, e.messageId, e.senderId, e.createdAt, e.recipientId],
+          `INSERT OR IGNORE INTO partner_events (rseq, event_id, recipient_id, name, pair, room_id, thread_id, message_id, sender_id, created_at, followed)
+           SELECT last, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM partner_event_counters WHERE recipient_id = ?`,
+          ...[e.eventId, e.recipientId, e.name, e.pair, e.roomId, e.threadId, e.messageId, e.senderId, e.createdAt, e.followed ? 1 : 0, e.recipientId],
         ),
       ]),
     );

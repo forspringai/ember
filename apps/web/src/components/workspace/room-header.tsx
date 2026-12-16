@@ -5,6 +5,7 @@ import { RoomIcon } from "@/components/icons/room-icon";
 import { PageLink } from "@/components/page-link";
 import { useAccount } from "@/hooks/use-account";
 import { PeopleContext, useNameOf } from "@/hooks/use-directory";
+import { PairTabs } from "@/partner/pairs";
 import { roomSettingsPath, SEARCHES_PATH } from "@/hooks/use-route";
 import { hasHangs } from "@/lib/hang-people";
 import type { RoomAnswer } from "@/lib/room-list";
@@ -77,6 +78,7 @@ export function RoomHeader({ room, name, meId, present, status, offline, favorit
             name
           )}
         </h1>
+        <PairTabs roomId={room.id} />
         {isWithAgent(room) && <AgentBadge />}
         {!direct && <FavoriteButton roomId={room.id} favorite={favorite} onSaved={onStarred} onSessionChanged={onSessionChanged} />}
         {listener && <ListenerPill agent={listener} />}

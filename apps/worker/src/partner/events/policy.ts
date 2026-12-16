@@ -17,6 +17,19 @@ export interface EventPolicy {
   eventRecipients(message: EventMessage, type: EventName): Promise<AgentId[]>;
   canSeeRoom(agentId: AgentId, roomId: string): Promise<boolean>;
   agentsPairOf(roomId: string): Promise<string | null>;
+  /**
+   * What `eventRecipients` just decided about `message` that the event carries: which of `name`'s
+   * recipients hear it because they follow the thread (not because they were tagged in it), and the pair
+   * the event concerns when it isn't the Agents tab's own. Optional, and read once `eventRecipients(message,
+   * name)` has answered.
+   */
+  eventDetails?(message: EventMessage, name: EventName): EventDetails | undefined;
+}
+
+/** What an event carries besides its recipients: see `EventPolicy.eventDetails`. */
+export interface EventDetails {
+  followed: ReadonlySet<AgentId>;
+  pair: string | null;
 }
 
 /** Makes the policy that reads `db`. */

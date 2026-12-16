@@ -1,4 +1,4 @@
-import { parseOwnedAccountRequest, parsePartnerChange, parsePartnerInvitationRequest } from "@ember/protocol/partner";
+import { parseOwnedAccountRequest, parsePairRequest, parsePartnerChange, parsePartnerInvitationRequest } from "@ember/protocol/partner";
 import { credentialsOf } from "../auth";
 import { jsonBodyOf } from "../bodies";
 import type { Env } from "../env";
@@ -21,6 +21,8 @@ const REFUSALS: Record<Extract<PartnerAnswer, { ok: false }>["error"], [number, 
   "invite instead": [409, "Someone who is a member already can't be made a partner. Invite them as a partner instead"],
   "name refused": [422, "That name can't be used"],
   "not a person": [422, "That has to be a person with an account of their own"],
+  "pair refused": [409, "Those people can't be put together in one room"],
+  "agent refused": [409, "That agent can't be in that pair: it isn't its owner's, its owner isn't in the pair, or it is in a pair with a partner who shares no room with these people"],
 };
 
 /** Makes `call` as whoever the request signs in, answering what the layer does. */
@@ -66,6 +68,33 @@ export function partnerAction(request: Request, env: Env, pathname: string): (()
   const connection = pathname.match(/^\/api\/partner\/accounts\/([^/]+)\/connections\/([^/]+)$/);
   if (connection && request.method === "DELETE")
     return () => withSegment(connection[1]!, (accountId) => withSegment(connection[2]!, (connectionId) => ask(request, env, { op: "disconnect", accountId, connectionId })));
+  if (pathname === "/api/partner/pairs" && request.method === "GET") return () => ask(request, env, { op: "pairs" });
+  if (pathname === "/api/partner/pairs" && request.method === "POST")
+    return async () => {
+      const given = parsePairRequest(await jsonBodyOf(request));
+      return given ? ask(request, env, { op: "pair-create", ...given }) : problem(422, "Give the pair a name and the people in it");
+    };
+  const pair = pathname.match(/^\/api\/partner\/pairs\/([^/]+)$/);
+  if (pair && request.method === "DELETE") return () => withSegment(pair[1]!, (pairId) => ask(request, env, { op: "pair-unlink", pairId }));
+  const picks = pathname.match(/^\/api\/partner\/pairs\/([^/]+)\/agents(?:\/([^/]+))?$/);
+  if (picks && !picks[2] && request.method === "GET") return () => withSegment(picks[1]!, (pairId) => ask(request, env, { op: "pair-agents", pairId }));
+  if (picks?.[2] && request.method === "PUT")
+    return async () => {
+      const given = (await jsonBodyOf(request)) as { picked?: unknown } | null;
+      if (typeof given?.picked !== "boolean") return problem(422, "Say whether the agent is picked");
+      const { picked } = given;
+      return withSegment(picks[1]!, (pairId) => withSegment(picks[2]!, (agentId) => ask(request, env, { op: "pair-pick", pairId, agentId, picked })));
+    };
+  const follows = pathname.match(/^\/api\/partner\/follows\/([^/]+)\/([^/]+)$/);
+  if (follows && request.method === "PUT")
+    return async () => {
+      const given = (await jsonBodyOf(request)) as { everyone?: unknown } | null;
+      if (typeof given?.everyone !== "boolean") return problem(422, "Say whether anyone's messages wake it");
+      const { everyone } = given;
+      return withSegment(follows[1]!, (roomId) => withSegment(follows[2]!, (threadId) => ask(request, env, { op: "follow-mode", roomId, threadId, everyone })));
+    };
+  if (follows && (request.method === "GET" || request.method === "DELETE"))
+    return () => withSegment(follows[1]!, (roomId) => withSegment(follows[2]!, (threadId) => ask(request, env, { op: request.method === "GET" ? "follows" : "stop-following", roomId, threadId })));
   const person = pathname.match(/^\/api\/partner\/people\/([^/]+)$/);
   if (person && request.method === "PUT")
     return async () => {

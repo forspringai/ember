@@ -25,13 +25,13 @@ has been released: ours is `0500_...`, far from Ember's numbers, so it never col
 2. The tripwire test, which fails naming the hook that is gone and what a partner would then see:
 
    ```sh
-   pnpm --filter @ember/worker exec vitest run test/forspring-layer.test.ts
+   pnpm --filter @ember/worker exec vitest run test/forspring-layer.test.ts test/partner-events-layer.test.ts test/partner-pairs-layer.test.ts
    ```
 
 3. The layer's own suites, then Ember's, then the build, as `AGENTS.md` asks:
 
    ```sh
-   pnpm --filter @ember/worker exec vitest run test/partner-wall.test.ts test/partner-outside.test.ts
+   pnpm --filter @ember/worker exec vitest run test/partner-wall.test.ts test/partner-outside.test.ts test/partner-pairs.test.ts
    pnpm typecheck && pnpm test && pnpm build
    ```
 

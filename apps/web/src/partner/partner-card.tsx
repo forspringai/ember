@@ -3,6 +3,7 @@ import { emailAddressesIn } from "@ember/protocol";
 import type { OwnedAccount, PartnerPerson } from "@ember/protocol/partner";
 import { FIELD_INPUT, Field } from "@/components/field";
 import { cn } from "@/lib/utils";
+import { PairsCard } from "./pairs-card";
 import { createAccount, invitePartners, ownedAccounts, partnerPeople, setPartner } from "./api";
 
 // Partners and accounts that belong to people, for administrators (docs/forspring-layer.md): invite
@@ -146,6 +147,7 @@ export function PartnerCard() {
           Make agent account
         </button>
       </form>
+      <PairsCard opened={opened} />
     </section>
     </details>
   );
