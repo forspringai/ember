@@ -113,6 +113,21 @@ tripwire test (`apps/worker/test/forspring-layer.test.ts`) has one test per row 
 | `packages/protocol/package.json` | `exports` | `@ember/protocol/partner` |
 | `packages/protocol/src/index.ts` | `DirectoryUser` | Optional `owner` |
 
+## Branding (Forspring Agent Chat)
+
+This copy is named and drawn as Forspring Agent Chat. Most of it is settings, not code: the workspace name, the logo
+(which the sign-in card, the rail, the manifest and pushes already use) and the theme variables in Custom CSS
+(`css` kept in the deployment's repo, not here). The code change is small and only for what a setting can't reach:
+
+| File | Where | What the hook does |
+|---|---|---|
+| `apps/web/index.html` | `<title>`, the three icon `<link>`s | The title and the favicons are the Forspring mark's, from `apps/web/public/brand/` (the kit's files, unmodified) |
+| `apps/web/src/forspring-brand.test.ts` | new | Its tripwire |
+
+Left as Ember's on purpose: Ember's own licence notice and credit on the About page (MIT requires it), the
+administrators' settings pages (they say Ember), the rail link's accessible name "Ember home", the manifest's
+shortcut texts and screenshots, and the MCP server's name "Ember".
+
 ## Running it
 
 On a deployment that uses partners: turn the join link, open sign-up and the email domains off, don't use
