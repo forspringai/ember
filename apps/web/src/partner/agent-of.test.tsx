@@ -9,7 +9,8 @@ import { MessageItem } from "@/components/workspace/message-item";
 import { NewDirectDialog } from "@/components/workspace/new-direct-dialog";
 import { PeopleList } from "@/components/workspace/people-list";
 import { AvatarLink, UserAvatar } from "@/components/workspace/user-avatar";
-import { AgentOfTag, agentOf } from "./agent-of";
+import { readFileSync } from "node:fs";
+import { AgentOfLine, AgentOfTag, agentOf } from "./agent-of";
 
 // Agents are visibly distinct from people (docs/forspring-layer.md): each place that names someone shows
 // "agent of <owner>" and the chip on the avatar for an account that belongs to a person, and nothing for a person.
@@ -101,5 +102,45 @@ describe("the @ prompt", () => {
     expect(mentionPromptItem(card)).toContain('aria-label="agent of Ada Lovelace"');
     expect(mentionPromptItem(card, "da-DK")).toContain("agent af Ada Lovelace");
     expect(mentionPromptItem({ ...card, owner: undefined })).not.toContain("agent of");
+  });
+});
+
+describe("the chip's size", () => {
+  it("is 45% of the avatar, at least 10px, with the icon filling most of it", () => {
+    const { container } = render(withPeople(<UserAvatar user={robot} />));
+    const chip = container.querySelector("[data-agent-corner]")!;
+    expect(chip).toHaveClass("size-[max(10px,45%)]", "ring-2", "ring-background");
+    expect(chip.querySelector("svg")).toHaveClass("size-[80%]");
+  });
+  it("is left off a mention's avatar in a line of text, whose words say it", () => {
+    const { container } = render(withPeople(<><UserAvatar user={robot} corner={false} /><AvatarLink user={robot} corner={false} /></>));
+    expect(container.querySelectorAll("[data-agent-corner]")).toHaveLength(0);
+  });
+  it("shows on a mention chip's text, not its avatar", () => {
+    const html = `<p>Hello <action-text-attachment content-type="application/vnd.campfire.mention" sgid="${robot.id}"></action-text-attachment></p>`;
+    const { container } = render(withPeople(<MessageBody nodes={displayBody(html, "", location.hostname)} mentions={[]} />));
+    expect(container.querySelectorAll("[data-agent-corner]")).toHaveLength(0);
+    expect(screen.getByRole("img", { name: "agent of Ada Lovelace" })).toBeInTheDocument();
+  });
+});
+
+describe("AgentOfLine", () => {
+  it("is a small line of its own for an owned account, and nothing for a person", () => {
+    const { container } = render(withPeople(<><AgentOfLine user={robot} /><AgentOfLine user={ada} /></>));
+    const lines = container.querySelectorAll("[data-agent-of-line]");
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toHaveTextContent("agent of Ada Lovelace");
+    expect(lines[0]).toHaveClass("block");
+  });
+});
+
+describe("the @ prompt's pill", () => {
+  it("has no width cap and wraps rather than being cut", () => {
+    const editorCss = readFileSync(`${process.cwd()}/src/components/workspace/rich-text-editor.css`, "utf8");
+    const block = editorCss.slice(editorCss.indexOf(".autocompletable__owner {"));
+    const rule = block.slice(0, block.indexOf("}"));
+    expect(rule).not.toContain("max-inline-size");
+    expect(rule).not.toContain("text-overflow");
+    expect(rule).toContain("white-space: normal");
   });
 });

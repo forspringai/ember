@@ -100,7 +100,7 @@ function Mention({ userId, mentions, inLink }: { userId: UserId; mentions: User[
   const avatar = "absolute inset-y-0 start-[0.1ch] size-[1.1em] font-medium";
   return (
     <span {...opensCard} className="relative inline-flex items-center ps-[calc(1.1em+1ch/3)] leading-[1.1em] font-semibold">
-      {inLink ? <UserAvatar user={person} className={avatar} /> : <AvatarLink user={person} reach="none" card className={avatar} />}
+      {inLink ? <UserAvatar user={person} corner={false} className={avatar} /> : <AvatarLink user={person} reach="none" card corner={false} className={avatar} />}
       {person.name}
       <AgentOfTag user={person} />
     </span>

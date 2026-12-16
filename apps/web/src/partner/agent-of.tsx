@@ -46,17 +46,29 @@ export function AgentOfTag({ user, owner: given, className }: { user: Pick<User,
 
 /**
  * The chip on an agent's avatar's corner: Iconoir's chip on the primary color, ringed in the background's so
- * it reads on any picture and in both themes. The avatar must be `relative`. It's a fraction of the avatar's
- * size, never under 8px; it's named only where `labelled`, as elsewhere the words beside it say it.
+ * it reads on any picture and in both themes. The avatar must be `relative`. It's 45% of the avatar's size,
+ * never under 10px, and left off an avatar in a line of text (a mention's), where the "agent
+ * of" words beside it say it. It's named only where `labelled`.
  */
 export function AgentCorner({ owner, labelled = false }: { owner: Owner; labelled?: boolean }) {
   return (
     <span
       {...(labelled ? { role: "img", "aria-label": agentOf(owner.name) } : { "aria-hidden": true })}
       data-agent-corner=""
-      className="pointer-events-none absolute -end-[12%] -bottom-[12%] z-[1] grid size-[max(8px,40%)] place-items-center rounded-full bg-primary text-primary-foreground ring-[1.5px] ring-background"
+      className="pointer-events-none absolute -end-[14%] -bottom-[14%] z-[1] grid size-[max(10px,45%)] place-items-center rounded-full bg-primary text-primary-foreground ring-2 ring-background"
     >
-      <Cpu className="size-[72%]" />
+      <Cpu className="size-[80%]" />
+    </span>
+  );
+}
+
+/** "agent of <owner>" on a line of its own, small, under an agent's name, wrapping rather than cut; nothing for a person. */
+export function AgentOfLine({ user }: { user: Pick<User, "id"> }) {
+  const owner = useOwnerOf(user);
+  if (!owner) return null;
+  return (
+    <span data-agent-of-line="" className="block text-[11px] leading-4 font-normal text-message-muted">
+      {agentOf(owner.name)}
     </span>
   );
 }

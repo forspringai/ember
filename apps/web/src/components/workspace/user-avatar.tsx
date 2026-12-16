@@ -133,7 +133,7 @@ interface LinkProps extends Props {
  * would cover it. It's Campfire's `.btn.avatar` (buttons.css): no border or padding, the avatar's
  * corners, a bot's round, white behind the image, which fills it, and darker under a mouse.
  */
-export function AvatarLink({ user, className, square = false, lazy, label, reach = "finger", card = false }: LinkProps) {
+export function AvatarLink({ user, className, square = false, lazy, label, reach = "finger", card = false, corner = true }: LinkProps) {
   const listed = useContext(PeopleContext).get(user.id);
   const opensCard = usePersonCard(card ? user : undefined);
   const title = userTitle(listed ?? user);
@@ -152,7 +152,7 @@ export function AvatarLink({ user, className, square = false, lazy, label, reach
       )}
     >
       <UserAvatar user={user} square={square} lazy={lazy} label={label} corner={false} className="size-full" />
-      {listed?.owner && <AgentCorner owner={listed.owner} labelled={label !== undefined} />}
+      {corner && listed?.owner && <AgentCorner owner={listed.owner} labelled={label !== undefined} />}
     </PageLink>
   );
 }

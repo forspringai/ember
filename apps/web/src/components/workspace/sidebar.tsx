@@ -16,7 +16,7 @@ import { apart, inDirectOrder, inSections, inSidebarOrder, isQuietWelcome, marke
 import { cn } from "@/lib/utils";
 import { useWithoutAgentsTabs } from "@/partner/pairs";
 import { AgentBadge, useIsWithAgent } from "./agent-badge";
-import { AgentOfTag } from "@/partner/agent-of";
+import { AgentOfLine } from "@/partner/agent-of";
 import { NavigationIcon } from "./navigation-icon";
 import { opensNewDirect } from "./new-direct-dialog";
 import { PausedMark } from "./paused-mark";
@@ -542,11 +542,14 @@ function DirectRow({ room, meId, current, unreadId, mutedId, hang, onClick }: Di
           ))
         )}
         {/* The space after the hidden words starts the visible line, where it doesn't show. */}
-        <span className="min-w-0 flex-1 truncate">
-          <span className="sr-only">Direct message with</span> {members.map((member) => `${nameOf(member)}${member.id === meId ? " (you)" : ""}`).join(", ")}
-          {isWithAgent(room) && <AgentBadge className="ms-0.5" />}
+        <span className="min-w-0 flex-1">
+          <span className="block truncate">
+            <span className="sr-only">Direct message with</span> {members.map((member) => `${nameOf(member)}${member.id === meId ? " (you)" : ""}`).join(", ")}
+            {isWithAgent(room) && <AgentBadge className="ms-0.5" />}
+          </span>
+          {/* Whose agent it is, on a second line (partner layer), so it's never cut; none for a person. */}
           {members.map((member) => (
-            <AgentOfTag key={member.id} user={member} />
+            <AgentOfLine key={member.id} user={member} />
           ))}
         </span>
         {hang && <HangMark hang={hang} meId={meId} wordsId={inHangId} />}
