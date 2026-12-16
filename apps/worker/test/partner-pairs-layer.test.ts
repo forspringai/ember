@@ -81,7 +81,7 @@ describe("The paired rooms' hooks into Ember", () => {
     const pair = await makePair(ada, "Alpha", [ada, pat]);
     await asked(ada, "PUT", `/api/partner/pairs/${pair.id}/agents/${agent.user.id}`, { picked: true });
     await write(pat, pair.peopleRoomId, `${mention(agent.user)} look`);
-    expect(await workspaceSql("SELECT count(*) AS n FROM partner_agent_follows"), lost("observe", "apps/worker/src/workspace.ts applyRoomEvents", "a tag is not remembered when no app is connected")).toEqual([{ n: 1 }]);
+    await vi.waitFor(async () => expect(await workspaceSql("SELECT count(*) AS n FROM partner_agent_follows"), lost("observe", "apps/worker/src/workspace.ts applyRoomEvents", "a tag is not remembered when no app is connected")).toEqual([{ n: 1 }]));
   });
 
   it("outside/tools.ts / registerTools and workspace.ts / partnerAgentCall: an agent that may write has stop_following and post_result", async () => {
@@ -98,7 +98,7 @@ describe("The paired rooms' hooks into Ember", () => {
     const cursor = await startAt(w.patAgent.app, "message.mentioned");
     const root = await write(w.bea, w.alpha.peopleRoomId, "root");
     await write(w.pat, w.alpha.peopleRoomId, `${mention(w.patAgent.agent.user)} follow`, root.id);
-    const reply = await write(w.bea, w.alpha.peopleRoomId, "later", root.id);
+    const reply = await write(w.pat, w.alpha.peopleRoomId, "later", root.id);
     const { events } = await eventsAfter(w.patAgent.app, "message.mentioned", cursor, 2);
     expect(events.at(-1)!.data, lost("record: eventDetails", "apps/worker/src/partner/events/events.ts", "a followed message does not say it is followed")).toMatchObject({ messageId: reply.id, followed: true });
   });

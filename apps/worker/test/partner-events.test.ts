@@ -94,6 +94,8 @@ describe("events/poll", () => {
       sender: { id: ada.user.id, name: "Ada Lovelace" },
       messageId: message.id,
       preview: expect.stringMatching(/^Can you send Grace the numbers\? x+…$/),
+      fromOwner: true,
+      senderIsPartner: false,
     });
     expect(events[0]!.data.preview.length).toBeLessThanOrEqual(140);
     expect([truncated, hasMore, nextPollMs]).toEqual([false, false, 1000]);

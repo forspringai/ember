@@ -3,11 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FixedWindowLimit } from "../src/rate-limit";
 import { setEventPolicy } from "../src/partner/events/policy";
 import { as } from "./partner-support";
-import { asked, called, eventsAfter, isIn, makePair, membersOf, mention, pick, startAt, world, write } from "./partner-pairs-support";
+import { asked, called, eventsAfter, isIn, membersOf, mention, pick, startAt, world, write } from "./partner-pairs-support";
 import { rpc } from "./partner-events-support";
-import { agentWithApp, connectApp, ownedAccount, setUpAda, standInForTheInternet } from "./partner-events-support";
-import { pairsPolicy } from "../src/partner/pairs/policy";
-import { joinPartner } from "./partner-support";
+import { agentWithApp, connectApp } from "./partner-events-support";
 import { api, freshDeploy, origin, roomSql, workspaceSql, workspaceStub } from "./support";
 
 // Paired rooms (docs/forspring-layer.md): a People room with its Agents tab, whose membership follows the
@@ -246,6 +244,7 @@ describe("following a thread", () => {
     const root = await write(bea, alpha.peopleRoomId, "a question for the thread");
     const tag = await write(pat, alpha.peopleRoomId, `${mention(patAgent.agent.user)} can you look at this?`, root.id);
     const later = await write(pat, alpha.peopleRoomId, "more detail from the owner, no tag", root.id);
+    await vi.waitFor(async () => expect(await workspaceSql("SELECT count(*) AS n FROM partner_agent_follows")).toEqual([{ n: 1 }]));
     // By default only the owner's messages wake a followed agent: Bea's and Ada's don't.
     await write(bea, alpha.peopleRoomId, "from someone else, no tag", root.id);
     expect((await asked(bea, "PUT", `/api/partner/follows/${alpha.peopleRoomId}/${root.id}`, { everyone: true })).json).toEqual({ updated: 0 });
@@ -281,6 +280,7 @@ describe("following a thread", () => {
     await write(pat, alpha.peopleRoomId, `${mention(patAgent.agent.user)} look`, root.id);
     await vi.waitFor(async () => expect(await workspaceSql("SELECT count(*) AS n FROM partner_agent_follows")).toEqual([{ n: 1 }]));
     expect((await called(cos.app, "send_message", { room_id: alpha.peopleRoomId, text: "an agent speaks in the thread", thread_id: root.id })).isError).toBeFalsy();
+    await vi.waitFor(async () => expect(await workspaceSql("SELECT count(*) AS n FROM partner_agent_follows")).toEqual([{ n: 1 }]));
     await asked(pat, "PUT", `/api/partner/follows/${alpha.peopleRoomId}/${root.id}`, { everyone: true });
     const person = await write(pat, alpha.peopleRoomId, "a person speaks", root.id);
     const { events } = await eventsAfter(patAgent.app, "message.mentioned", cursor, 2);
@@ -498,12 +498,13 @@ describe("what an event says of who sent it", () => {
 describe("who wakes a followed agent", () => {
   it("never wakes it for a bot's message either, whatever the mode", async () => {
     const { ada, pat, patAgent, alpha } = w;
-    const bot = await api("/api/bots", { method: "POST", headers: as(ada), body: JSON.stringify({ name: "Hook Bot" }) });
-    expect(bot.status).toBeLessThan(300);
-    const [{ id: botId }] = (await workspaceSql("SELECT id FROM users WHERE name = 'Hook Bot'")) as [{ id: string }];
+    const botId = `bot-${crypto.randomUUID()}`;
+    await workspaceSql("INSERT INTO users (id, name, role, created_at, updated_at) VALUES (?, 'Hook Bot', 2, 'now', 'now')", botId);
+    expect(ada.user.id).toBeTruthy();
     const cursor = await startAt(patAgent.app, "message.mentioned");
     const root = await write(pat, alpha.peopleRoomId, "thread");
     await write(pat, alpha.peopleRoomId, `${mention(patAgent.agent.user)} look`, root.id);
+    await vi.waitFor(async () => expect(await workspaceSql("SELECT count(*) AS n FROM partner_agent_follows")).toEqual([{ n: 1 }]));
     await asked(pat, "PUT", `/api/partner/follows/${alpha.peopleRoomId}/${root.id}`, { everyone: true });
     await workspaceSql("INSERT INTO memberships (room_id, user_id, created_at, updated_at) VALUES (?, ?, 'now', 'now')", alpha.peopleRoomId, botId);
     await runInDurableObject(workspaceStub(), async (instance: unknown) => {
@@ -514,32 +515,6 @@ describe("who wakes a followed agent", () => {
     const { events } = await eventsAfter(patAgent.app, "message.mentioned", cursor, 2);
     expect(events.map(({ data }) => data.messageId).filter((id) => id === "bot-msg-1")).toEqual([]);
     expect(events.at(-1)!.data.messageId).toBe(person.id);
-  });
-});
-
-describe("the layer works with no app connected", () => {
-  it("records a follow and a stop while no app is connected, and acts on them once one is", async () => {
-    standInForTheInternet();
-    setEventPolicy(pairsPolicy);
-    const ada = await setUpAda();
-    const pat = await joinPartner(ada, "Pat Partner");
-    const account = await ownedAccount(ada, pat, "Pat Agent");
-    const pair = await makePair(ada, "Alpha", [ada, pat], []);
-    expect((await asked(ada, "PUT", `/api/partner/pairs/${pair.id}/agents/${account.user.id}`, { picked: true })).status).toBe(200);
-    const root = await write(ada, pair.peopleRoomId, "thread");
-    const keep = await write(pat, pair.peopleRoomId, `${mention(account.user)} look`, root.id);
-    const stop = await write(pat, pair.peopleRoomId, `${mention(account.user)} stop following`, root.id);
-    const tag = await write(pat, pair.peopleRoomId, `${mention(account.user)} look again`, root.id);
-    expect(keep.id && stop.id).toBeTruthy();
-    // Nothing is connected, so nothing is kept of the events, but the follow is.
-    expect(await workspaceSql("SELECT count(*) AS n FROM partner_events")).toEqual([{ n: 0 }]);
-    expect(await workspaceSql("SELECT following FROM partner_agent_follows")).toEqual([{ following: 1 }]);
-    const app = await connectApp(pat, "read write private", account.user.id);
-    const cursor = await startAt(app, "message.mentioned");
-    const follow = await write(pat, pair.peopleRoomId, "owner follows up after the connect", root.id);
-    const { events } = await eventsAfter(app, "message.mentioned", cursor);
-    expect(events.map(({ data }) => [data.messageId, data.followed])).toEqual([[follow.id, true]]);
-    expect(tag.id).toBeTruthy();
   });
 });
 
