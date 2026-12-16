@@ -26,9 +26,9 @@ A **partner** is a member who:
 
 An administrator makes someone a partner **when inviting them** (`POST /api/partner/invitations`, the
 same as `POST /api/invitations` but whoever joins with the address is a partner), or later
-(`PUT /api/partner/people/<id>`, `{ "partner": true }`), which refuses someone who is already in rooms open
-to everyone, since taking them out of those closes their sockets there: invite people as partners instead.
-Making a partner an ordinary member again (`{ "partner": false }`) puts them in every open room.
+(`PUT /api/partner/people/<id>`, `{ "partner": false }`), which makes a partner an ordinary member again and
+puts them in every open room. Making an existing member a partner is refused: only people invited as
+partners are partners, since a member has rooms and a history that no wall can take back.
 Administrators and ordinary members see what they always did.
 
 An **account that belongs to a person** (`users.owner_id`) is made by an administrator
@@ -78,6 +78,10 @@ tripwire test (`apps/worker/test/forspring-layer.test.ts`) has one test per row 
 | | `changeRole` | A partner can't be made an administrator |
 | | `addMember` | Whoever was invited as a partner is joined as one, welcomed by no one, and the Wall reloaded; @ember doesn't welcome them |
 | | `connectOutside` | Connects as an account that belongs to the person, when `as` is given and they own it or are an administrator |
+| | `changeRoom`, `changeMembers`, `createRoom` | Refuse putting a partner in a room unless an administrator does, two partners who share no room in one room, and opening a room that has a partner in it (`Wall.refusesMembers`, `hasPartnerMember`) |
+| | `workspaceSettings` | No join code for a partner |
+| | `mentionedPeople`, `mentionedRooms` | Take the room the message is written in, and name no one, and no room, a partner there can't see (`Wall.mentionable`) |
+| | `createLinkedMember` caller (`signInElsewhere`) | Reloads the Wall, and sends no welcome DMs for an address invited as a partner |
 | | `partnerCall`, `withOwners` | New: the layer's one Workspace call, and the owner decoration |
 | `apps/worker/src/workspace-store.ts` | constructor | Takes the `Wall` (optional) |
 | | `createMember`, `NewPerson.partner` | A partner joins marked, in no room, instead of in every open room |
@@ -85,18 +89,36 @@ tripwire test (`apps/worker/test/forspring-layer.test.ts`) has one test per row 
 | | `directory`, `mentionable`, `directPeople` | Filtered to who a partner shares a room with |
 | | `availableAgents` | Filtered the same, and no @ember for a partner |
 | | `notifyingMentions` | No @everyone for a partner |
+| | `roomSettings` | A room's people list filtered by the wall |
+| | `pastHuddles` | A past hang's people filtered by the wall |
+| | `GRANT_OPEN_ROOMS_TO_USER` | Leaves out anyone with `rooms_picked` set, so restoring a partner or any other grant puts them in no room |
+| | `createLinkedMember`, `MENTIONABLE_SHARED_PEOPLE` | Marks an address invited as a partner before any room is given; the partner's @-list chosen by shared rooms before the page is cut, with `%` and `_` as themselves |
 | | `GRANT_ROOM_TO_ACTIVE_USERS`, `GRANT_OPEN_ROOMS_TO_UNBANNED` | No edit: they leave out `rooms_picked IS NOT NULL` already, which partners have |
+| `apps/worker/src/chat-room.ts` | `readBody` | Passes the room (`ctx.id.name`) to `mentionedPeople` and `mentionedRooms` |
+| `apps/worker/src/outside/store.ts` | `CONNECTIONS` | A connection of an owned account is good only while its owner is active |
+| `apps/web/src/components/outside-connect-page.tsx` | `OutsideConnectPage` | The "Connect as" picker (`partner/connect-as.tsx`), and `as` sent with the answer |
+| `apps/web/src/components/workspace/workspace-settings-page.tsx` | Membership | Mounts `PartnerCard` |
+| `apps/web/src/lib/api.ts` | `answerOutsideAsk` | Takes the `as` account |
+| `packages/protocol/src/outside.ts` | `OutsideAnswer` | Optional `as` |
 | `apps/worker/src/presence.ts` | constructor, `said`, `tellChanges`, `sendPresence` | A partner's tab is told who is active only among the people it shares a room with |
 | `apps/worker/test/storage.test.ts` | `MIGRATED_TABLES` | Lists the `partner_invitations` table, which the test checks each kind of object has |
 | `packages/protocol/package.json` | `exports` | `@ember/protocol/partner` |
 | `packages/protocol/src/index.ts` | `DirectoryUser` | Optional `owner` |
 
+## Running it
+
+On a deployment that uses partners: turn the join link, open sign-up and the email domains off, don't use
+SSO or Memberful (a person who signs in elsewhere with an address invited as a partner is made one, but the
+fewer ways in the better), and turn "Must be admin to create new rooms" on. Put a partner only in rooms made
+fresh for them, never in a room with a history of other people. The Workspace keeps the partners' ids in
+memory, so after SQL run outside the Worker (an out-of-band edit of `users.partner` or `owner_id`) restart
+it. When the owner of an account is removed, banned, suspended, deleted or deactivated, the account's
+apps stop being answered at once (`outside/store.ts` asks the owner's status), and the owner lists and ends
+an account's connections at `GET`/`DELETE /api/partner/accounts/<id>/connections[/<connection>]`.
+
 ## What the wall doesn't do
 
-- Making an existing member a partner is refused while they're in rooms open to everyone.
-- A partner who types a person's id by hand into a message can mention someone they can't see by id; the
-  names shown to them come from lists that are walled, and ids aren't guessable, but the room keeps the
-  mention. The name is the one thing it shows.
-- The web app doesn't yet hide what a partner can't use (the new-room button, the people page's other
-  tabs): the Worker refuses each, with the error a person would get anyway.
-- Removing an owner doesn't remove their accounts; an administrator removes those themselves.
+- The web app hides nothing of its own for a partner: the Worker refuses each action, and the lists
+  come back filtered, so the screens show what the Worker allows.
+- Removing an owner leaves their accounts as rows (unusable: their apps are refused); an administrator
+  removes them.

@@ -47,3 +47,11 @@ The layer walls the lists and grants Ember has now. A new one is a hole until it
 merged change that adds a query over `users` or `memberships`, or a statement that inserts memberships
 for everyone, and add it to the hook table with a test in `partner-wall.test.ts`. Most changes to rooms
 need nothing, since a partner reaches a room only by being a member of it.
+
+## A table rebuild upstream
+
+SQLite can't drop or change a column in place, so if upstream ever rebuilds `users` (a new table, rows
+copied, the old one dropped), the copy has to carry `partner`, `owner_id` and `rooms_picked` across, or
+every partner becomes an ordinary member who sees everyone. After any merge with a migration that touches
+`users`, read it for that, and let the tripwire test (`forspring-layer.test.ts`) and
+`partner-wall.test.ts` run against the merge.
