@@ -74,6 +74,7 @@ describe("events/poll", () => {
   it("starts from now with a null cursor, then tells of what came with a minimal payload, once", async () => {
     const room = await direct(ada, grace);
     await adaWrites(room.id, "Before");
+    await vi.waitFor(async () => expect(await workspaceSql("SELECT count(*) AS n FROM partner_events")).toEqual([{ n: 1 }]));
     const cursor = await start(graceApp, "message.direct");
     const message = await adaWrites(room.id, "Can you   send   Grace the numbers? ".padEnd(300, "x"));
 
@@ -118,12 +119,12 @@ describe("events/poll", () => {
     await polled(graceApp, "message.mentioned", cursor, 3);
 
     const page = (await rpc(graceApp.token, "events/poll", { name: "message.mentioned", cursor, maxEvents: 2 })).result;
-    expect(page.events.map((event: { data: { preview: string } }) => event.data.preview)).toEqual(["one", "two"]);
+    expect(page.events.map((event: { data: { preview: string } }) => event.data.preview)).toEqual(["@Grace Hopper one", "@Grace Hopper two"]);
     expect(page.hasMore).toBe(true);
     expect(page.nextPollMs).toBe(0);
     expect(page.events[1].data.thread).toBe(first.id);
     const rest = (await rpc(graceApp.token, "events/poll", { name: "message.mentioned", cursor: page.cursor, maxEvents: 2 })).result;
-    expect(rest.events.map((event: { data: { preview: string } }) => event.data.preview)).toEqual(["three"]);
+    expect(rest.events.map((event: { data: { preview: string } }) => event.data.preview)).toEqual(["@Grace Hopper three"]);
     expect(rest.hasMore).toBe(false);
   });
 
@@ -152,8 +153,7 @@ describe("the wall", () => {
     const room = await direct(ada, grace);
     const cursors = await Promise.all([start(alanApp, "message.direct"), start(alanApp, "message.mentioned")]);
     await adaWrites(room.id, `${mention(alan.user)} a secret`);
-    await polled(graceApp, "message.direct", null, 0);
-    const [direct$, mentioned] = await Promise.all([rpc(alanApp.token, "events/poll", { name: "message.direct", cursor: cursors[0] }), rpc(alanApp.token, "events/poll", { name: "message.mentioned", cursor: cursors[1] })]);
+        const [direct$, mentioned] = await Promise.all([rpc(alanApp.token, "events/poll", { name: "message.direct", cursor: cursors[0] }), rpc(alanApp.token, "events/poll", { name: "message.mentioned", cursor: cursors[1] })]);
     expect(direct$.result.events).toEqual([]);
     expect(mentioned.result.events).toEqual([]);
   });
@@ -178,7 +178,7 @@ describe("the wall", () => {
     await adaWrites(room.id, "a DM");
     await adaWrites(closed.id, `${mention(grace.user)} in private`);
     await adaWrites(open.id, `${mention(grace.user)} in the open`);
-    await polled(graceApp, "message.mentioned", null, 2);
+    await polled(graceApp, "message.mentioned", "c0", 2);
     const answer = (await rpc(reader.token, "events/poll", { name: "message.mentioned", cursor })).result;
     expect(answer.events.map((event: { data: { room: { name: string } } }) => event.data.room.name)).toEqual(["Open"]);
     expect((await rpc(reader.token, "events/poll", { name: "message.direct", cursor: direct$ })).result.events).toEqual([]);
