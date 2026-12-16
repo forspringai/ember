@@ -13,12 +13,12 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 /** The accounts that belong to people: all of them for an administrator, and otherwise the signed-in person's own. */
 export async function ownedAccounts(): Promise<OwnedAccount[]> {
-  return (await call<{ accounts: OwnedAccount[] }>("/api/partner/accounts")).accounts;
+  return (await call<{ accounts?: OwnedAccount[] }>("/api/partner/accounts")).accounts ?? [];
 }
 
 /** The people an administrator can make partners, each with whether they are one. */
 export async function partnerPeople(): Promise<PartnerPerson[]> {
-  return (await call<{ people: PartnerPerson[] }>("/api/partner/people")).people;
+  return (await call<{ people?: PartnerPerson[] }>("/api/partner/people")).people ?? [];
 }
 
 /** Makes someone a partner, or an ordinary member again. */
