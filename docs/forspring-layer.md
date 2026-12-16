@@ -46,6 +46,7 @@ A connection without the `private` scope never hears of DMs or private rooms.
 | `apps/worker/src/outside/endpoint.ts` | `serverFor`, one line | advertises the extension in `initialize`/`server/discover` |
 | `apps/worker/src/migrations.ts` | import and `MIGRATIONS` entry | the migration above |
 | `apps/worker/test/storage.test.ts` | the workspace tables list | names the four `partner_event*` tables |
+| `apps/worker/test/storage.test.ts` | the workspace tables list | names the four `partner_event*` tables |
 
 `apps/worker/test/partner-events-layer.test.ts` names a hook in its failure when one is gone.
 
