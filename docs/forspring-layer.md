@@ -87,6 +87,7 @@ tripwire test (`apps/worker/test/forspring-layer.test.ts`) has one test per row 
 | | `notifyingMentions` | No @everyone for a partner |
 | | `GRANT_ROOM_TO_ACTIVE_USERS`, `GRANT_OPEN_ROOMS_TO_UNBANNED` | No edit: they leave out `rooms_picked IS NOT NULL` already, which partners have |
 | `apps/worker/src/presence.ts` | constructor, `said`, `tellChanges`, `sendPresence` | A partner's tab is told who is active only among the people it shares a room with |
+| `apps/worker/test/storage.test.ts` | `MIGRATED_TABLES` | Lists the `partner_invitations` table, which the test checks each kind of object has |
 | `packages/protocol/package.json` | `exports` | `@ember/protocol/partner` |
 | `packages/protocol/src/index.ts` | `DirectoryUser` | Optional `owner` |
 

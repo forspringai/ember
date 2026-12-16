@@ -81,7 +81,7 @@ describe("The Forspring layer's hooks into Ember", () => {
     expect((await api(`/api/users/${cy.user.id}`, { headers: as(pat) })).status, lost("person", "apps/worker/src/workspace.ts person", "a partner opens anyone's page")).toBe(404);
     const [avatar] = ((await (await api("/api/users", { headers: as(ada) })).json()) as { users: Array<{ id: string; avatarUrl: string }> }).users.filter(({ id }) => id === cy.user.id);
     expect((await api(avatar!.avatarUrl, { headers: as(pat) })).status, lost("avatarOwner", "apps/worker/src/workspace.ts avatarOwner", "a partner loads anyone's avatar")).toBe(404);
-    expect((await api(`/api/users/${cy.user.id}/report`, { method: "POST", headers: as(pat), body: JSON.stringify({ reason: "x" }) })).status, lost("isListedTo", "apps/worker/src/workspace.ts isListedTo", "a partner can report or block anyone")).toBe(404);
+    expect((await api(`/api/users/${cy.user.id}/block`, { method: "POST", headers: as(pat) })).status, lost("isListedTo", "apps/worker/src/workspace.ts isListedTo", "a partner can block or report anyone")).toBe(404);
   });
 
   it("workspace.ts / startDirect: a partner's DM holds only people they share a room with", async () => {
