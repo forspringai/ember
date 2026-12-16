@@ -49,7 +49,7 @@ describe("The wall's holes, closed", () => {
     expect((await make(ada, [ada.user.id, pat.user.id, quinn.user.id])).status, "two partners who share no room are put in one room").toBe(403);
     expect((await make(ada, [ada.user.id, pat.user.id, bea.user.id])).status).toBe(201);
     // Adding to a room someone else made.
-    const beas = (await (await make(bea, [bea.user.id, cy.user.id])).json()) as { room: { id: string } };
+    const beas = (await (await make(bea, [bea.user.id, cy.user.id, ada.user.id])).json()) as { room: { id: string } };
     const add = (as_: Session, room: string, addedIds: string[]) => api(`/api/rooms/${room}/members`, { method: "PATCH", headers: as(as_), body: JSON.stringify({ addedIds, removedIds: [] }) });
     expect((await add(bea, beas.room.id, [pat.user.id])).status, "a room's creator adds a partner").toBe(403);
     expect((await add(ada, alpha.id, [quinn.user.id])).status, "a second partner who shares no room is added to a room").toBe(403);

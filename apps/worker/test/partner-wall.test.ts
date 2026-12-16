@@ -2,7 +2,7 @@ import type { PastHangs } from "@ember/protocol/hangs";
 import type { WorkspaceServerFrame } from "@ember/protocol";
 import { beforeEach, describe, expect, it } from "vitest";
 import { PRESENCE_GATHERING_MS } from "../src/presence";
-import { as, caughtUp, directoryNames, found, isIn, joinMember, roomNames, say, world } from "./partner-support";
+import { as, caughtUp, closedRoom, directoryNames, found, isIn, joinMember, roomNames, say, world } from "./partner-support";
 import { api, createRoom, direct, freshDeploy, openWorkspaceSocket, upload, workspaceSql, workspaceStub, type Session, type WorkspaceSocket } from "./support";
 
 // The partner wall (docs/forspring-layer.md): a partner sees only the rooms they're in, and only the
@@ -30,14 +30,15 @@ describe("The partner role", () => {
   });
 
   it("keeps a partner out of every room that's opened to everyone, made, or lifted from a ban", async () => {
-    const { ada, bea, pat, beta } = await world();
+    const { ada, bea, cy, pat } = await world();
     const town = await createRoom("town hall", { as: ada });
     expect(await isIn(bea.user.id, town.id)).toBe(true);
     expect(await isIn(pat.user.id, town.id)).toBe(false);
-    // A closed room opened to everyone.
-    expect((await api(`/api/rooms/${beta.id}`, { method: "PATCH", headers: as(ada), body: JSON.stringify({ kind: "open" }) })).status).toBe(200);
-    expect(await isIn(bea.user.id, beta.id)).toBe(true);
-    expect(await isIn(pat.user.id, beta.id)).toBe(false);
+    // A closed room, without a partner in it, opened to everyone.
+    const gamma = await closedRoom("gamma", ada, ada, cy);
+    expect((await api(`/api/rooms/${gamma.id}`, { method: "PATCH", headers: as(ada), body: JSON.stringify({ kind: "open" }) })).status).toBe(200);
+    expect(await isIn(bea.user.id, gamma.id)).toBe(true);
+    expect(await isIn(pat.user.id, gamma.id)).toBe(false);
     // A ban lifted.
     expect((await api(`/api/users/${pat.user.id}/ban`, { method: "POST", headers: as(ada) })).status).toBe(200);
     expect((await api(`/api/users/${pat.user.id}/ban`, { method: "DELETE", headers: as(ada) })).status).toBe(200);
@@ -59,6 +60,10 @@ describe("The partner role", () => {
     const [quinnsAvatar] = ((await (await api("/api/users", { headers: as(ada) })).json()) as { users: Array<{ id: string; avatarUrl: string }> }).users.filter(({ id }) => id === quinn.user.id);
     expect((await api(quinnsAvatar!.avatarUrl, { headers: as(pat) })).status).toBe(404);
     expect((await api(quinnsAvatar!.avatarUrl, { headers: as(cy) })).status).not.toBe(404);
+
+    // A room's settings, which list the people it can be given.
+    const settings = await api(`/api/rooms/${alpha.id}/settings`, { headers: as(pat) });
+    if (settings.status === 200) expect(((await settings.json()) as { people: Array<{ name: string }> }).people.map(({ name }) => name).toSorted()).toEqual(["Ada Admin", "Bea Member", "Pat Partner"]);
 
     // Mention suggestions, in a room and anywhere.
     const mentionable = async (session: Session, query: string) =>

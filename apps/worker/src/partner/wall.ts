@@ -28,6 +28,8 @@ export class Wall {
   private partners = new Set<UserId>();
   /** The accounts that belong to a person, which a list of people names the owner of. */
   private owned = new Set<UserId>();
+  /** Whose each owned account is. */
+  private owners = new Map<UserId, UserId>();
 
   constructor(private readonly db: Db) {}
 
@@ -36,6 +38,7 @@ export class Wall {
     const rows = await this.db.all<{ id: UserId; partner: number; owner_id: UserId | null }>(`SELECT id, partner, owner_id FROM users WHERE partner = 1 OR owner_id IS NOT NULL`);
     this.partners = new Set(rows.filter(({ partner }) => partner === 1).map(({ id }) => id));
     this.owned = new Set(rows.filter(({ owner_id: ownerId }) => ownerId !== null).map(({ id }) => id));
+    this.owners = new Map(rows.flatMap(({ id, owner_id: ownerId }) => (ownerId === null ? [] : [[id, ownerId] as const])));
   }
 
   /** The ids among `ids` of accounts that belong to a person. */
@@ -123,7 +126,9 @@ export class Wall {
     const together = [...new Set([...existing, ...added])].filter((id) => this.isPartner(id));
     for (const partner of newPartners) {
       const sharing = await this.sharing(partner);
-      if (together.some((other) => other !== partner && !sharing.has(other))) return true;
+      // A person and the accounts that belong to them are one party.
+      const party = (id: UserId) => this.owners.get(id) ?? id;
+      if (together.some((other) => other !== partner && !sharing.has(other) && party(other) !== party(partner))) return true;
     }
     return false;
   }
