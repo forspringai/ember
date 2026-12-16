@@ -162,6 +162,9 @@ import {
 } from "./emails";
 import { guestSignIn, type Env } from "./env";
 import { PartnerEvents } from "./partner/events/events";
+import { setEventPolicy } from "./partner/events/policy";
+import { PairsLayer, type AgentAnswer, type AgentCall } from "./partner/pairs/layer";
+import { pairsPolicy } from "./partner/pairs/policy";
 import type { EventsAnswer, Principal } from "./partner/events/types";
 import { pictureObjects, type StoredPicture } from "./files/pictures";
 import type { RelayKey } from "./hangs/relay";
@@ -1270,6 +1273,8 @@ export class Workspace extends DurableObject<Env> {
   private readonly reports: ReportStore;
   /** MCP Events for connected apps (`partner/events`, docs/forspring-layer.md). */
   private readonly eventsLayer: PartnerEvents;
+  /** The paired rooms (`partner/pairs`, docs/forspring-layer.md). */
+  private readonly pairs: PairsLayer;
   private readonly sessions = new SessionCache<StoredSession>(CACHED_SESSIONS);
   /**
    * The account once it exists. Renaming it and regenerating its join code keep this current, and
@@ -1348,6 +1353,14 @@ export class Workspace extends DurableObject<Env> {
     this.outside = new OutsideStore(this.db);
     this.reports = new ReportStore(this.db);
     this.eventsLayer = new PartnerEvents({ db: this.db, secret: env.SESSION_SECRET, messages: (roomId, ids) => env.CHAT_ROOM.getByName(roomId).messagesWithIds(roomId, ids) });
+    this.pairs = new PairsLayer({
+      db: this.db,
+      wall: this.wall,
+      isAdministrator: (userId) => this.store.isAdministrator(userId),
+      changeMembers: (room, change) => this.pairChangeMembers(room, change),
+      makeRoom: (room, creatorId, memberIds) => this.pairMakeRoom(room, creatorId, memberIds),
+    });
+    setEventPolicy(pairsPolicy);
     // The outbox can hold revocations with no alarm set for them: the Workspace can stop after saving a
     // change but before setting the alarm, and an alarm that keeps failing is given up. So it looks
     // whenever it starts, before answering anything. A failure is only logged; the next change that
@@ -4696,11 +4709,12 @@ export class Workspace extends DurableObject<Env> {
   async partnerCall(credentials: Credentials, call: PartnerCall): Promise<PartnerAnswer | null> {
     const user = await this.authenticate(credentials);
     if (!user) return null;
-    return this.oneAtATime(() =>
+    return this.closingSockets(() =>
       answerPartnerCall(
         {
           db: this.db,
           wall: this.wall,
+          pairs: this.pairs,
           isAdministrator: (userId) => this.store.isAdministrator(userId),
           publishPerson: (userId) => this.publishPerson(userId),
           nameRefused: async (name) => (await this.takesAgentsName(null, name)) || (await this.hasBlockedWord(name)),
@@ -4709,6 +4723,33 @@ export class Workspace extends DurableObject<Env> {
         call,
       ),
     );
+  }
+
+  /** Changes who is in the pair's room `room` for the paired rooms, once the caller holds the lock, as `changeMembers` does (`partner/pairs`). */
+  private async pairChangeMembers(room: SharedRoom, change: MembersChange): Promise<void> {
+    const now = Date.now();
+    // As when changing members: until the database says it queued nothing.
+    let queued = change.removedIds.length > 0;
+    let saved: SavedRoomChange;
+    try {
+      saved = await this.store.changeMembers(room.id, change, CloseCode.Reconnect, now, new Date(now).toISOString(), await this.joinLinesEverywhere());
+      queued = saved.removedIds.length > 0;
+    } finally {
+      if (queued) await this.revocationsQueued(now);
+      if (change.addedIds.length > 0) await this.wakeAt(now);
+    }
+    const shared: SharedRoom = { ...room, ...listenedBy(saved.listener) };
+    await this.tellOfChange(room.id, shared, room, saved, null);
+  }
+
+  /** Makes a closed room for the paired rooms, and tells whoever is in it (`partner/pairs`). */
+  private async pairMakeRoom(room: SharedRoom, creatorId: UserId, memberIds: UserId[]): Promise<void> {
+    this.tell(await this.store.createRoom(room, creatorId, memberIds, null, new Date().toISOString()), { type: "room.saved", room });
+  }
+
+  /** What the paired rooms answer the agent `access` stands for, an app the Worker has checked (`partner/pairs/tools.ts`). */
+  async partnerAgentCall(access: OutsideReach, call: AgentCall): Promise<AgentAnswer> {
+    return this.pairs.agentCall(access.userId, call);
   }
 
   /** `people`, each account that belongs to a person with the person it belongs to, as the people directory lists them. */
@@ -4810,7 +4851,8 @@ export class Workspace extends DurableObject<Env> {
     if (!user) return null;
     if (roomId !== null && !(await this.store.isMember(roomId, user.id))) return "not found";
     const [people, notifying] = await Promise.all([this.store.mentionable(query, roomId, user.id), special && roomId !== null ? this.store.notifyingMentions(roomId, user.id) : []]);
-    return { people, specialMentions: notifying.filter((mention) => mention.startsWith(query.toLowerCase())) };
+    // In the People tab of a pair, an agent is offered only to its owner (partner pairs).
+    return { people: await this.pairs.taggable(roomId, user.id, people), specialMentions: notifying.filter((mention) => mention.startsWith(query.toLowerCase())) };
   }
 
   /**
@@ -6431,6 +6473,8 @@ export class Workspace extends DurableObject<Env> {
       if (!found.canAdminister) return "forbidden";
       // Opening a room takes in everyone, which no room with a partner in it may (partner layer).
       if (changes.kind === "open" && found.room.kind !== "open" && (await this.wall.hasPartnerMember(roomId))) return "forbidden";
+      // Nor may a room of a pair be opened (partner pairs).
+      if (changes.kind === "open" && (await this.pairs.isPaired(roomId))) return "forbidden";
       if (changes.kind === "closed" && (await this.wall.refusesMembers(await this.store.isAdministrator(user.id), roomId, changes.memberIds))) return "forbidden";
       const allowed = found.room.huddles !== false;
       const mentionsAllowed = found.room.channelMentions !== false;
@@ -6478,6 +6522,7 @@ export class Workspace extends DurableObject<Env> {
       const shared: SharedRoom = { ...changed, ...listenedBy(saved.listener) };
       await this.tellOfChange(roomId, shared, found.room, saved, saved.sectionChanged ? moved!.section : found.section);
       await this.sectionMade(moved);
+      await this.pairs.sync(roomId);
       return shared;
     });
   }
@@ -6515,6 +6560,7 @@ export class Workspace extends DurableObject<Env> {
       const { listener: _, ...room } = found.room;
       const shared: SharedRoom = { ...room, ...listenedBy(saved.listener) };
       await this.tellOfChange(roomId, shared, found.room, saved, found.section);
+      await this.pairs.sync(roomId);
       return shared;
     });
   }
@@ -6567,6 +6613,7 @@ export class Workspace extends DurableObject<Env> {
       }
       this.tell([user.id], { type: "room.gone", roomId });
       await this.tellUnreadThreads(roomId, [user.id]);
+      await this.pairs.sync(roomId);
       return "left";
     });
   }
@@ -6610,6 +6657,8 @@ export class Workspace extends DurableObject<Env> {
       const found = await this.store.roomToDelete(roomId, user.id);
       if (!found) return "not found";
       if (found.kind !== "direct" && !found.canAdminister) return "forbidden";
+      // A room of a pair is unlinked first (partner pairs).
+      if (await this.pairs.isPaired(roomId)) return "forbidden";
       const now = Date.now();
       // Asked first, as deleting the room cascades its thread_follows rows.
       const followerIds = await this.store.unreadThreadFollowers(roomId);

@@ -2,6 +2,7 @@ import type { User, UserId } from "@ember/protocol";
 import type { AccountConnection, OwnedAccount, PartnerPerson } from "@ember/protocol/partner";
 import { statement, type Db, type Statement } from "../db";
 import { sortableId } from "../ids";
+import { isPairCall, type PairAnswer, type PairCall, type PairsLayer } from "./pairs/layer";
 import type { Wall } from "./wall";
 
 // What administrators and owners ask of the partner layer (docs/forspring-layer.md): making someone a
@@ -16,7 +17,8 @@ export type PartnerCall =
   | { op: "accounts" }
   | { op: "people" }
   | { op: "connections"; accountId: UserId }
-  | { op: "disconnect"; accountId: UserId; connectionId: string };
+  | { op: "disconnect"; accountId: UserId; connectionId: string }
+  | PairCall;
 
 /** What a call answers, or why it can't. */
 export type PartnerAnswer =
@@ -27,12 +29,15 @@ export type PartnerAnswer =
   | { ok: true; people: PartnerPerson[] }
   | { ok: true; connections: AccountConnection[] }
   | { ok: true; disconnected: boolean }
-  | { ok: false; error: "forbidden" | "not found" | "own role" | "bot" | "name refused" | "not a person" | "invite instead" };
+  | { ok: false; error: "forbidden" | "not found" | "own role" | "bot" | "name refused" | "not a person" | "invite instead" }
+  | PairAnswer;
 
 /** What the Workspace lends the layer: its storage, the wall, and the few things of its own the layer needs. */
 export interface LayerContext {
   db: Db;
   wall: Wall;
+  /** The paired rooms (`partner/pairs`). */
+  pairs: PairsLayer;
   isAdministrator(userId: UserId): Promise<boolean>;
   /** Tells everyone who is told of `userId` of them as the people directory now lists them. */
   publishPerson(userId: UserId): Promise<void>;
@@ -104,6 +109,7 @@ export const markJoinedPartner = (userId: UserId): Statement => statement(`UPDAT
 
 /** Answers `call` from `user`, whom the Workspace has signed in. */
 export async function answer(context: LayerContext, user: User, call: PartnerCall): Promise<PartnerAnswer> {
+  if (isPairCall(call)) return context.pairs.answer(user, call);
   const { db, wall } = context;
   const administrator = await context.isAdministrator(user.id);
   switch (call.op) {
@@ -177,6 +183,7 @@ export async function answer(context: LayerContext, user: User, call: PartnerCal
         ...(partner ? [] : [statement(GRANT_OPEN_ROOMS, id, now)]),
       ]);
       await wall.load();
+      await context.pairs.agentMade(owner.id);
       await context.publishPerson(id);
       const account = (await ownedAccounts(db, owner.id)).find((candidate) => candidate.id === id)!;
       return { ok: true, account };

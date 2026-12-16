@@ -3,6 +3,7 @@ import { hasWords, HISTORY_PAGE_SIZE, MAX_MESSAGE_HTML_LENGTH, MAX_SEARCH_LENGTH
 import type { OutsideScope } from "@ember/protocol/outside";
 import { markdownHtml, MAX_MARKDOWN_LENGTH } from "../bots/markdown";
 import type { Env } from "../env";
+import { registerPairTools } from "../partner/pairs/tools";
 import { searchIndex } from "../search-index";
 import { matchesOf } from "../searches";
 import { workspace, type OutsideAccess } from "../workspace";
@@ -272,4 +273,5 @@ export function registerTools(server: McpServer, env: Env, access: OutsideAccess
       server.registerTool(name, { title, description, inputSchema, annotations }, (given) => answered(run(env, access, given as Record<string, unknown>)));
     }
   }
+  registerPairTools(server, env, access);
 }

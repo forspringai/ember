@@ -1,4 +1,4 @@
-import { parseOwnedAccountRequest, parsePartnerChange, parsePartnerInvitationRequest } from "@ember/protocol/partner";
+import { parseOwnedAccountRequest, parsePairRequest, parsePartnerChange, parsePartnerInvitationRequest } from "@ember/protocol/partner";
 import { credentialsOf } from "../auth";
 import { jsonBodyOf } from "../bodies";
 import type { Env } from "../env";
@@ -21,6 +21,7 @@ const REFUSALS: Record<Extract<PartnerAnswer, { ok: false }>["error"], [number, 
   "invite instead": [409, "Someone who is a member already can't be made a partner. Invite them as a partner instead"],
   "name refused": [422, "That name can't be used"],
   "not a person": [422, "That has to be a person with an account of their own"],
+  "pair refused": [409, "Those people can't be put together in one room"],
 };
 
 /** Makes `call` as whoever the request signs in, answering what the layer does. */
@@ -66,6 +67,17 @@ export function partnerAction(request: Request, env: Env, pathname: string): (()
   const connection = pathname.match(/^\/api\/partner\/accounts\/([^/]+)\/connections\/([^/]+)$/);
   if (connection && request.method === "DELETE")
     return () => withSegment(connection[1]!, (accountId) => withSegment(connection[2]!, (connectionId) => ask(request, env, { op: "disconnect", accountId, connectionId })));
+  if (pathname === "/api/partner/pairs" && request.method === "GET") return () => ask(request, env, { op: "pairs" });
+  if (pathname === "/api/partner/pairs" && request.method === "POST")
+    return async () => {
+      const given = parsePairRequest(await jsonBodyOf(request));
+      return given ? ask(request, env, { op: "pair-create", ...given }) : problem(422, "Give the pair a name and the people in it");
+    };
+  const pair = pathname.match(/^\/api\/partner\/pairs\/([^/]+)$/);
+  if (pair && request.method === "DELETE") return () => withSegment(pair[1]!, (pairId) => ask(request, env, { op: "pair-unlink", pairId }));
+  const follows = pathname.match(/^\/api\/partner\/follows\/([^/]+)\/([^/]+)$/);
+  if (follows && (request.method === "GET" || request.method === "DELETE"))
+    return () => withSegment(follows[1]!, (roomId) => withSegment(follows[2]!, (threadId) => ask(request, env, { op: request.method === "GET" ? "follows" : "stop-following", roomId, threadId })));
   const person = pathname.match(/^\/api\/partner\/people\/([^/]+)$/);
   if (person && request.method === "PUT")
     return async () => {

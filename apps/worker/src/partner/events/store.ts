@@ -17,6 +17,7 @@ export interface EventRow {
   message_id: string;
   sender_id: string;
   created_at: string;
+  followed: number;
 }
 
 export interface NewEvent {
@@ -29,6 +30,8 @@ export interface NewEvent {
   messageId: string;
   senderId: string;
   createdAt: string;
+  /** The agent hears of it as a follower of the thread (paired rooms). */
+  followed?: boolean;
 }
 
 export interface SubscriptionRow {
@@ -76,6 +79,7 @@ export const occurrenceOf = (row: EventRow, served: Served): EventOccurrence => 
     messageId: row.message_id,
     preview: served.preview,
     ...(row.pair !== null && { pair: row.pair }),
+    ...(row.followed === 1 && { followed: true as const }),
   },
   cursor: cursorOf(row.rseq),
 });
@@ -118,9 +122,9 @@ export class EventStore {
       events.flatMap((e) => [
         statement(`INSERT INTO partner_event_counters (recipient_id, last) VALUES (?, 1) ON CONFLICT (recipient_id) DO UPDATE SET last = last + 1`, e.recipientId),
         statement(
-          `INSERT OR IGNORE INTO partner_events (rseq, event_id, recipient_id, name, pair, room_id, thread_id, message_id, sender_id, created_at)
-           SELECT last, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM partner_event_counters WHERE recipient_id = ?`,
-          ...[e.eventId, e.recipientId, e.name, e.pair, e.roomId, e.threadId, e.messageId, e.senderId, e.createdAt, e.recipientId],
+          `INSERT OR IGNORE INTO partner_events (rseq, event_id, recipient_id, name, pair, room_id, thread_id, message_id, sender_id, created_at, followed)
+           SELECT last, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM partner_event_counters WHERE recipient_id = ?`,
+          ...[e.eventId, e.recipientId, e.name, e.pair, e.roomId, e.threadId, e.messageId, e.senderId, e.createdAt, e.followed ? 1 : 0, e.recipientId],
         ),
       ]),
     );

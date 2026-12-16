@@ -72,3 +72,40 @@ export function parseOwnedAccountRequest(data: unknown): OwnedAccountRequest | n
   const name = data.name.trim();
   return name === "" || name.length > MAX_OWNED_ACCOUNT_NAME_LENGTH || data.ownerId === "" ? null : { name, ownerId: data.ownerId };
 }
+
+// Paired rooms (docs/forspring-layer.md): a joint People room with a companion Agents room.
+
+/** A pair of rooms: the People room, and the Agents tab beside it. Its id is the Agents room's. */
+export interface PairView {
+  id: string;
+  name: string;
+  peopleRoomId: string;
+  agentsRoomId: string;
+}
+
+/** What `POST /api/partner/pairs` takes: the pair's name, and the people (not agents) in its People room. */
+export interface PairRequest {
+  name: string;
+  memberIds: UserId[];
+}
+
+/** An agent that follows a thread of a People room, as the thread shows it. */
+export interface ThreadFollow {
+  agent: AccountOwner;
+  owner: AccountOwner;
+  /** Whether it still follows: false once it was stopped, or the thread went quiet. */
+  following: boolean;
+  lastActivityAt: string;
+}
+
+/** The longest name a pair takes (its Agents room adds " · agents"). */
+export const MAX_PAIR_NAME_LENGTH = 80;
+
+/** An untrusted `PairRequest`, or null unless it has a name of a sensible length and at least one person. */
+export function parsePairRequest(data: unknown): PairRequest | null {
+  if (!isObject(data) || typeof data.name !== "string" || !Array.isArray(data.memberIds)) return null;
+  const name = data.name.trim();
+  const memberIds = data.memberIds.filter((id): id is string => typeof id === "string" && id !== "");
+  if (name === "" || name.length > MAX_PAIR_NAME_LENGTH || memberIds.length === 0 || memberIds.length !== data.memberIds.length || memberIds.length > 90) return null;
+  return { name, memberIds: [...new Set(memberIds)] };
+}

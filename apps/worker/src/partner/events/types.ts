@@ -64,6 +64,8 @@ export interface EventOccurrence {
     messageId: string;
     preview: string;
     pair?: string;
+    /** For message.mentioned: the agent hears it because it follows the thread, not because it was tagged in it. */
+    followed?: true;
   };
   cursor: string;
 }

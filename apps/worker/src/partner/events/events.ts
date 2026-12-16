@@ -170,6 +170,7 @@ export class PartnerEvents {
       for (const name of EVENT_NAMES) {
         if (name === "agents.message" && pair === null) continue;
         const recipients = (await this.policy.eventRecipients(message, name)).filter((id) => id !== event.userId);
+        const details = this.policy.eventDetails?.(message, name);
         for (const recipientId of await this.withConnections(recipients)) {
           // Whatever the policy says, an agent hears only of a room it is a member of.
           if (!(await isMember(this.host.db, recipientId, roomId))) continue;
@@ -177,12 +178,13 @@ export class PartnerEvents {
             eventId: randomId("evt"),
             recipientId,
             name,
-            pair: name === "agents.message" ? pair : null,
+            pair: name === "agents.message" ? pair : (details?.pair ?? null),
             roomId,
             threadId: message.threadId ?? null,
             messageId: message.messageId,
             senderId: message.senderId,
             createdAt: event.at,
+            followed: details?.followed.has(recipientId) ?? false,
           });
         }
       }
