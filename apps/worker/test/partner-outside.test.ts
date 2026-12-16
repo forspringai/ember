@@ -42,7 +42,8 @@ async function called(token: string, name: string, given: Record<string, unknown
   return { text: result.content[0].text, isError: result.isError };
 }
 
-const roomsOf = async (token: string) => (JSON.parse((await called(token, "list_rooms")).text) as { rooms: Array<{ id: string; name: string }> }).rooms.map(({ name }) => name).toSorted();
+/** The names of the rooms the app reaches, but the direct messages, which are named for who's in them. */
+const roomsOf = async (token: string) => (JSON.parse((await called(token, "list_rooms")).text) as { rooms: Array<{ kind: string; name: string }> }).rooms.filter(({ kind }) => kind !== "direct").map(({ name }) => name).toSorted();
 
 /** Makes an account that belongs to `owner`, as `administrator`, which has to work. */
 async function accountOf(administrator: Session, owner: Session, name: string): Promise<{ id: string; name: string; owner: { id: string; name: string }; partner: boolean }> {
@@ -118,7 +119,7 @@ describe("Accounts that belong to a person", () => {
     const token = await connected(pat, account.id);
     expect(await roomsOf(token)).toEqual([]);
     expect(open).toBeDefined();
-    const added = await api(`/api/rooms/${alpha.id}/members`, { method: "PATCH", headers: as(ada), body: JSON.stringify({ add: [account.id] }) });
+    const added = await api(`/api/rooms/${alpha.id}/members`, { method: "PATCH", headers: as(ada), body: JSON.stringify({ addedIds: [account.id], removedIds: [] }) });
     expect(added.status, await added.clone().text()).toBe(200);
     expect(await roomsOf(token)).toEqual(["alpha"]);
     expect(await called(token, "read_room", { room_id: beta.id })).toEqual({ text: NO_ROOM, isError: true });
@@ -167,7 +168,7 @@ describe("Making someone a partner", () => {
 
   it("never lets a partner be an administrator", async () => {
     const { ada, pat } = await world();
-    const response = await api(`/api/users/${pat.user.id}`, { method: "PATCH", headers: as(ada), body: JSON.stringify({ role: "administrator" }) });
+    const response = await api(`/api/account/users/${pat.user.id}`, { method: "PATCH", headers: as(ada), body: JSON.stringify({ role: "administrator" }) });
     expect(response.status).toBe(403);
     expect(await workspaceSql("SELECT role FROM users WHERE id = ?", pat.user.id)).toEqual([{ role: 0 }]);
   });
