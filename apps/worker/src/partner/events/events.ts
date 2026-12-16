@@ -102,6 +102,7 @@ export class PartnerEvents {
   private readonly handshakes = new FixedWindowLimit(HANDSHAKES_PER_MINUTE, 60_000);
   private waiting = new Set<() => void>();
   private recorded = 0;
+  private running: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly host: EventsHost) {
     this.store = new EventStore(host.db);
@@ -375,7 +376,14 @@ export class PartnerEvents {
    * Sends the webhooks that are due, a few events of each subscription at most, and answers when the next one
    * is due (milliseconds), or null when nothing waits. Run by the Workspace's alarm.
    */
-  async deliverDue(): Promise<number | null> {
+  deliverDue(): Promise<number | null> {
+    // One run at a time, so an alarm and a run asked for meanwhile never send an event twice.
+    const run = this.running.then(() => this.runDue());
+    this.running = run.catch(() => {});
+    return run;
+  }
+
+  private async runDue(): Promise<number | null> {
     const now = this.now();
     await this.store.deleteExpired(new Date(now).toISOString());
     for (const sub of await this.store.due(now, SUBSCRIPTIONS_PER_RUN)) {
