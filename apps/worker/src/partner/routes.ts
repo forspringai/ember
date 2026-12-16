@@ -1,4 +1,4 @@
-import { parseOwnedAccountRequest, parsePairRequest, parsePartnerChange, parsePartnerInvitationRequest } from "@ember/protocol/partner";
+import { parseOwnedAccountRename, parseOwnedAccountRequest, parsePairRequest, parsePartnerChange, parsePartnerInvitationRequest } from "@ember/protocol/partner";
 import { credentialsOf } from "../auth";
 import { jsonBodyOf } from "../bodies";
 import type { Env } from "../env";
@@ -20,6 +20,7 @@ const REFUSALS: Record<Extract<PartnerAnswer, { ok: false }>["error"], [number, 
   bot: [403, "Bots can't be partners"],
   "invite instead": [409, "Someone who is a member already can't be made a partner. Invite them as a partner instead"],
   "name refused": [422, "That name can't be used"],
+  "username refused": [422, "That username can't be used: it is taken, reserved or not a username"],
   "not a person": [422, "That has to be a person with an account of their own"],
   "pair refused": [409, "Those people can't be put together in one room"],
   "agent refused": [409, "That agent can't be in that pair: it isn't its owner's, its owner isn't in the pair, or it is in a pair with a partner who shares no room with these people"],
@@ -62,6 +63,13 @@ export function partnerAction(request: Request, env: Env, pathname: string): (()
     return async () => {
       const given = parseOwnedAccountRequest(await jsonBodyOf(request));
       return given ? ask(request, env, { op: "create-account", ...given }) : problem(422, "Give a name and the person it belongs to");
+    };
+  const accountPath = pathname.match(/^\/api\/partner\/accounts\/([^/]+)$/);
+  if (accountPath && request.method === "PUT")
+    return async () => {
+      const given = parseOwnedAccountRename(await jsonBodyOf(request));
+      if (!given) return problem(422, "Give a new name or username");
+      return withSegment(accountPath[1]!, (accountId) => ask(request, env, { op: "rename-account", accountId, ...given }));
     };
   const connections = pathname.match(/^\/api\/partner\/accounts\/([^/]+)\/connections$/);
   if (connections && request.method === "GET") return () => withSegment(connections[1]!, (accountId) => ask(request, env, { op: "connections", accountId }));

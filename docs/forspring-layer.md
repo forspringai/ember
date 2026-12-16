@@ -38,6 +38,10 @@ An **account that belongs to a person** (`users.owner_id`) is made by an adminis
 app as it, by answering the Outside AI request with `as: <account id>`. It inherits its owner's reach:
 the account of a partner is a partner's (and takes the partner's flag with it when that changes), and
 sees only the rooms it's put in; the account of an ordinary member is in every open room, as they are.
+An administrator names one with `PUT /api/partner/accounts/<id>`, `{ name?, username? }` (an empty username takes it
+away): the display name is what people read, and the username is what typing `@` finds it by, so an account can
+be called "Peters Chief of Staff agent" and still be `@cos`. The username must be free (not another account's or a
+person's, not reserved) and the name one nobody else's agent has (`takesAgentsName`).
 
 ## How it is stored
 

@@ -4729,6 +4729,7 @@ export class Workspace extends DurableObject<Env> {
           isAdministrator: (userId) => this.store.isAdministrator(userId),
           publishPerson: (userId) => this.publishPerson(userId),
           nameRefused: async (name) => (await this.takesAgentsName(null, name)) || (await this.hasBlockedWord(name)),
+          usernameRefused: (username, userId) => this.usernameTaken(username, userId),
         },
         user,
         call,
