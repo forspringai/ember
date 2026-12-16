@@ -57,6 +57,8 @@ when it starts.
 | `apps/worker/src/partner/routes.ts` | The `/api/partner/...` routes |
 | `packages/protocol/src/partner.ts` | The layer's request types and their parsing |
 | `apps/worker/migrations/0500_forspring_partner_role.sql` | The schema |
+| `apps/worker/migrations/0501_forspring_partner_events.sql` | MCP Events' schema (below) |
+| `apps/worker/src/partner/events/*`, `apps/worker/test/partner-events*.test.ts` | MCP Events: the code and its tests; `partner-events-layer.test.ts` is its tripwire |
 | `apps/worker/test/partner-*.test.ts`, `apps/worker/test/forspring-layer.test.ts` | The tests; the last is the tripwire for the hooks below |
 
 ## Hook table
@@ -66,7 +68,7 @@ tripwire test (`apps/worker/test/forspring-layer.test.ts`) has one test per row 
 
 | File | Where | What the hook does |
 |---|---|---|
-| `apps/worker/src/migrations.ts` | `MIGRATIONS`, and its import | Lists migration 0500 |
+| `apps/worker/src/migrations.ts` | `MIGRATIONS`, and its import | Lists migrations 0500 and 0501 |
 | `apps/worker/src/index.ts` | `apiAction`, and its import | Asks `partnerAction` for the `/api/partner/...` routes before Ember's own |
 | `apps/worker/src/outside/api.ts` | `answerOf`, `answerOutsideAsk` | Reads `as` from an answer and passes it to `connectOutside` |
 | `apps/worker/src/workspace.ts` | constructor, field `wall` | Makes the `Wall`, loads it before anything is answered, gives it to the store and presence |
@@ -94,14 +96,20 @@ tripwire test (`apps/worker/test/forspring-layer.test.ts`) has one test per row 
 | | `GRANT_OPEN_ROOMS_TO_USER` | Leaves out anyone with `rooms_picked` set, so restoring a partner or any other grant puts them in no room |
 | | `createLinkedMember`, `MENTIONABLE_SHARED_PEOPLE` | Marks an address invited as a partner before any room is given; the partner's @-list chosen by shared rooms before the page is cut, with `%` and `_` as themselves |
 | | `GRANT_ROOM_TO_ACTIVE_USERS`, `GRANT_OPEN_ROOMS_TO_UNBANNED` | No edit: they leave out `rooms_picked IS NOT NULL` already, which partners have |
+| `apps/worker/src/workspace.ts` | import, field `eventsLayer`, constructor line | MCP Events: the layer's state lives in the Workspace's database; its `messages` read goes to a room's `messagesWithIds` |
+| | `applyRoomEvents`, one line after `store.applyRoomEvents` | MCP Events: keeps where each new message is an event of, and wakes the alarm when a webhook is waiting |
+| | `alarm()`, two lines before `scheduleDelivery` | MCP Events: sends due webhooks and retries, prunes once an hour, sets the alarm for the next |
+| | method `partnerEvents` | MCP Events: the Workspace's answer to an events/* request, called by the MCP endpoint |
+| `apps/worker/src/outside/endpoint.ts` | `OutsideAi.answer`, two lines first | MCP Events: answers events/* itself (the SDK knows no such methods) and streams |
+| | `serverFor`, one line | MCP Events: advertises the extension in `initialize` and `server/discover` |
 | `apps/worker/src/chat-room.ts` | `readBody` | Passes the room (`ctx.id.name`) to `mentionedPeople` and `mentionedRooms` |
-| `apps/worker/src/outside/store.ts` | `CONNECTIONS` | A connection of an owned account is good only while its owner is active |
+| `apps/worker/src/outside/store.ts` | `CONNECTIONS` | A connection of an owned account is good only while its owner is active. MCP Events: `export` added, so its liveness check is this same query |
 | `apps/web/src/components/outside-connect-page.tsx` | `OutsideConnectPage` | The "Connect as" picker (`partner/connect-as.tsx`), and `as` sent with the answer |
 | `apps/web/src/components/workspace/workspace-settings-page.tsx` | Membership | Mounts `PartnerCard` |
 | `apps/web/src/lib/api.ts` | `answerOutsideAsk` | Takes the `as` account |
 | `packages/protocol/src/outside.ts` | `OutsideAnswer` | Optional `as` |
 | `apps/worker/src/presence.ts` | constructor, `said`, `tellChanges`, `sendPresence` | A partner's tab is told who is active only among the people it shares a room with |
-| `apps/worker/test/storage.test.ts` | `MIGRATED_TABLES` | Lists the `partner_invitations` table, which the test checks each kind of object has |
+| `apps/worker/test/storage.test.ts` | `MIGRATED_TABLES` | Lists the `partner_invitations` table, and MCP Events' `partner_event_*` tables, which the test checks each kind of object has |
 | `packages/protocol/package.json` | `exports` | `@ember/protocol/partner` |
 | `packages/protocol/src/index.ts` | `DirectoryUser` | Optional `owner` |
 
@@ -122,3 +130,59 @@ an account's connections at `GET`/`DELETE /api/partner/accounts/<id>/connections
   come back filtered, so the screens show what the Worker allows.
 - Removing an owner leaves their accounts as rows (unusable: their apps are refused); an administrator
   removes them.
+
+## MCP Events (`apps/worker/src/partner/events/`)
+
+The extension `io.modelcontextprotocol/events` (SEP-3415, beta) on Ember's MCP server, so an AI app is told
+when something happens instead of asking: `events/list`, `events/poll` (cursor), `events/stream`
+(server-sent), `events/subscribe` and `events/unsubscribe` (https webhook, signed as
+[Standard Webhooks](https://www.standardwebhooks.com), challenge before delivery, retries with backoff, time
+to live and renewal). Events: `message.mentioned`, `agents.message` (argument `pair`), `task.handoff`,
+`message.direct`. A payload is the room, thread, sender, message id and a 140-character preview, which a
+receiver treats as untrusted: it is **read from the room when it is served** (nothing of what a message says
+is kept in the log, so an edit shows and a deleted message is never told of), and the app reads the message
+itself with `read_thread`. Both `initialize` and `server/discover` (2026-07-28) advertise the extension.
+
+### Who hears of what (`policy.ts`)
+
+Safe by default, and replaceable with `setEventPolicy(make)`:
+
+- `eventRecipients(message, type)`: whom a message is an event of `type` for. The default tells an agent
+  (`users.owner_id`) only of what **its owner** writes: `message.mentioned` when the owner mentions it,
+  `message.direct` when the owner writes in its DM. Nothing for a person with no owner, nor for what anyone
+  else writes; nothing for `agents.message` and `task.handoff`, which the paired rooms decide.
+- `canSeeRoom(agentId, roomId)`: whether an agent may be told of anything in a room.
+- `agentsPairOf(roomId)`: which pair a room is the Agents tab of, or null (so nothing fires).
+
+**A policy can narrow membership, never widen it:** the layer asks `isMember` itself when an event is kept,
+read and delivered, together with the policy. The wall holds at subscribe (a `pair` the agent is not in is
+`Forbidden`), at every read (poll, stream) and before every delivery, each time asking again: an event for a
+room the agent was taken out of is skipped; a subscription whose pair it left, whose connection or account
+is gone (the connection check is `outside/store.ts`'s own `CONNECTIONS`, so an owner who is removed ends it),
+or that may no longer read, ends and its receiver is sent a `terminated` envelope. A connection without
+the `private` scope never hears of DMs or private rooms. **Every events method needs the `read` scope.**
+
+### Storage and cursors
+
+`0501_forspring_partner_events.sql`: the log holds ids only (message, room, sender), numbered per recipient
+(`rseq`), which is what a cursor says, so no cursor tells of anyone else's events; a week's worth is kept and
+pruned from the alarm once an hour (a cursor older than that is told it was truncated); subscribers' secrets
+are sealed under `SESSION_SECRET` (AES-GCM) and never logged.
+
+Costs nothing while idle: the layer keeps nothing, and the alarm does no work for it, until an app has asked
+for events (any `events/*` request, or an app already connected when the Workspace starts), so a workspace
+that uses none pays no query for it. An app is told of what happens after its first events request.
+
+### Delivery and limits
+
+- Addresses: https, standard port, no credentials, no IP literal, no internal names; the name is resolved
+  (Ember's unfurl guard, DNS over HTTPS) and every address must be public, at subscribing and before each
+  delivery; redirects are never followed; a resolver that does not answer is a try that failed, only a
+  private address is final. The connection goes by name, so a DNS answer that changes between the check and
+  the connection is covered only by `global_fetch_strictly_public`.
+- Tries: 5 (waits of 5 s, 30 s, 2 min, 5 min), then the event is given up and the next delivery is preceded
+  by a `gap` envelope; three given up in a row suspend delivery until the app subscribes again; 410 and 413
+  end it at once. A request times out after 5 s. A run of deliveries is held to a 20 s budget, sends to a few
+  receivers at a time (4), and leaves the rest due. An event's `webhook-id` is its own, whoever subscribed.
+- Per connection: 120 events requests a minute, 3 streams at a time (a lapsed lease frees a place after
+  4 minutes), a heartbeat no faster than every 2 s, 10 subscriptions per person.

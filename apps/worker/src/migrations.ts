@@ -99,6 +99,7 @@ import roomEventThreads from "../migrations/0098_room_event_threads.sql";
 import replyTimes from "../migrations/0099_reply_times.sql";
 import avatarInvertDark from "../migrations/0100_avatar_invert_dark.sql";
 import forspringPartnerRole from "../migrations/0500_forspring_partner_role.sql";
+import partnerEvents from "../migrations/0501_forspring_partner_events.sql";
 import searchIndex from "../search-migrations/0001_search_index.sql";
 import searchResults from "../search-migrations/0002_search_results.sql";
 import searchFilters from "../search-migrations/0003_search_filters.sql";
@@ -228,6 +229,7 @@ export const MIGRATIONS: Migration[] = [
   { name: "0099_reply_times.sql", scope: "room", sql: replyTimes },
   { name: "0100_avatar_invert_dark.sql", scope: "workspace", sql: avatarInvertDark },
   { name: "0500_forspring_partner_role.sql", scope: "workspace", sql: forspringPartnerRole },
+  { name: "0501_forspring_partner_events.sql", scope: "workspace", sql: partnerEvents },
 ];
 
 /**

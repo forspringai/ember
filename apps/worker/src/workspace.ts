@@ -161,6 +161,8 @@ import {
   type EmailBranding,
 } from "./emails";
 import { guestSignIn, type Env } from "./env";
+import { PartnerEvents } from "./partner/events/events";
+import type { EventsAnswer, Principal } from "./partner/events/types";
 import { pictureObjects, type StoredPicture } from "./files/pictures";
 import type { RelayKey } from "./hangs/relay";
 import type { HangApp, RoomHangs, SfuApp } from "./hangs/sfu";
@@ -1266,6 +1268,8 @@ export class Workspace extends DurableObject<Env> {
   private readonly store: WorkspaceStore;
   private readonly outside: OutsideStore;
   private readonly reports: ReportStore;
+  /** MCP Events for connected apps (`partner/events`, docs/forspring-layer.md). */
+  private readonly eventsLayer: PartnerEvents;
   private readonly sessions = new SessionCache<StoredSession>(CACHED_SESSIONS);
   /**
    * The account once it exists. Renaming it and regenerating its join code keep this current, and
@@ -1343,6 +1347,7 @@ export class Workspace extends DurableObject<Env> {
     void ctx.blockConcurrencyWhile(() => this.wall.load());
     this.outside = new OutsideStore(this.db);
     this.reports = new ReportStore(this.db);
+    this.eventsLayer = new PartnerEvents({ db: this.db, secret: env.SESSION_SECRET, messages: (roomId, ids) => env.CHAT_ROOM.getByName(roomId).messagesWithIds(roomId, ids) });
     // The outbox can hold revocations with no alarm set for them: the Workspace can stop after saving a
     // change but before setting the alarm, and an alarm that keeps failing is given up. So it looks
     // whenever it starts, before answering anything. A failure is only logged; the next change that
@@ -6643,6 +6648,7 @@ export class Workspace extends DurableObject<Env> {
     const activeIds = events.some((event) => event.message?.notifies === "here") ? [...this.presence.active()] : [];
     const applied = await this.store.applyRoomEvents(roomId, events, viewerIds, pushing, guestSignIn(this.env), activeIds, this.notifyingIds());
     const { marks, active, pushes, notifications, webhooks, asks, threads } = applied;
+    if (await this.eventsLayer.record(roomId, events).catch((error) => (console.error("Could not record events for apps", error), false))) await this.wakeAt(Date.now());
     for (const [userId, mark] of marks) this.tell([userId], mark === null ? { type: "room.read", roomId } : { type: "room.unread", roomId, ...mark });
     for (const { threadId, userIds } of threads.followed) this.tell(userIds, { type: "thread.follow", roomId, threadId, following: true });
     for (const [userId, counts] of threads.counts) this.tell([userId], { type: "threads.changed", ...counts });
@@ -7036,7 +7042,14 @@ export class Workspace extends DurableObject<Env> {
     await this.deletePictures(DELIVERIES_PER_RUN - revocations - purges - reindexes - joinLines);
     await this.checkMemberships();
     await this.checkSsoAccounts();
+    const eventsDue = await this.eventsLayer.deliverDue().catch((error) => (console.error("Could not deliver events", error), null));
+    if (eventsDue !== null) await this.wakeAt(eventsDue);
     await this.scheduleDelivery();
+  }
+
+  /** Answers an events/* request of the connected app `principal` (partner/events). */
+  async partnerEvents(principal: Principal, method: string, params: Record<string, unknown>): Promise<EventsAnswer> {
+    return this.eventsLayer.answer(principal, method, params);
   }
 
   /**
