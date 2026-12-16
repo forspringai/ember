@@ -10,6 +10,7 @@ import { PEOPLE_PAGE, peopleMatching, soughtName } from "@/lib/directs";
 import type { RoomAnswer } from "@/lib/room-list";
 import { cn } from "@/lib/utils";
 import { AgentBadge, useIsAgent } from "./agent-badge";
+import { AgentOfTag } from "@/partner/agent-of";
 import { UserAvatar } from "./user-avatar";
 
 // The New direct message dialog. It lists the people directory the page already has, so it searches as
@@ -319,6 +320,7 @@ export function NewDirectDialog({ opener, me, reloadPeople, askForRoom, onClose,
                     {nameOf(person)}
                     {person.username && <span className="text-muted-foreground"> @{person.username}</span>}
                     {isAgent(person) && <AgentBadge className="ms-0.5" />}
+                    <AgentOfTag user={person} />
                   </span>
                 </button>
               ))}

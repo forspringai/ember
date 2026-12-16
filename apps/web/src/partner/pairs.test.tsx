@@ -77,6 +77,13 @@ describe("FollowingAgents", () => {
     expect(fetched).toHaveBeenCalledWith("/api/partner/follows/people-1/t1", expect.objectContaining({ method: "DELETE" }));
   });
 
+  it("says whose agent follows it, in the follow bar", async () => {
+    serve({ "GET /api/partner/pairs": { pairs: [pair] }, "GET /api/partner/follows/people-1/t1": follows });
+    await act(() => reloadPairs());
+    render(<FollowingAgents roomId="people-1" threadId="t1" />);
+    expect(await screen.findByRole("img", { name: "agent of Pat" })).toBeInTheDocument();
+  });
+
   it("lets the owner wake the agent for everyone's messages, and back to the owner's only", async () => {
     const fetched = serve({ "GET /api/partner/pairs": { pairs: [pair] }, "GET /api/partner/follows/people-1/t1": follows });
     await act(() => reloadPairs());

@@ -1494,7 +1494,7 @@ async function mentionable(request: Request, env: Env): Promise<Response> {
   const found = await workspace(env).mentionable(credentials, roomId ?? null, query, params.get("special_mentions") === "1");
   if (!found) return problem(401, "Not signed in");
   if (found === "not found") return problem(404, ROOM_NOT_FOUND);
-  const people = (await directoryOf(found.people, env.SESSION_SECRET)).map((person) => mentionPromptItem(person));
+  const people = (await directoryOf(found.people, env.SESSION_SECRET)).map((person) => mentionPromptItem(person, request.headers.get("Accept-Language") ?? "en"));
   const items = promptItems(people, found.specialMentions, query);
   return new Response(items.join(""), { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
 }

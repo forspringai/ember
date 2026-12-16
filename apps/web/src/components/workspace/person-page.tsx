@@ -14,6 +14,7 @@ import { adminsOnlyAsk, asListed, canAsk } from "@/lib/agents";
 import { banPerson, fetchPerson, isSignedOut, unbanPerson } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { AgentBadge, isAgent } from "./agent-badge";
+import { AgentOfTag } from "@/partner/agent-of";
 import { HEADER_BUTTON } from "./page-header";
 import { isMissing } from "./room-settings-page";
 import { Panel, SettingsPage } from "./settings-page";
@@ -164,6 +165,7 @@ export function PersonPage({ userId, me, onStartDirect, onPersonChanged, reloadP
           <div className="flex flex-col gap-x-[1ch] gap-y-4 wrap-anywhere">
             <Avatar person={person} />
             {isAgent(person) && <AgentBadge className="mx-auto" />}
+            <AgentOfTag user={person} className="mx-auto" />
             {fetched?.agent && <AboutAgent name={person.name} agent={fetched.agent} meId={me.id} />}
             {person.role === "bot" ? (
               <>

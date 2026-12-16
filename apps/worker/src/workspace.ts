@@ -4889,7 +4889,7 @@ export class Workspace extends DurableObject<Env> {
     if (roomId !== null && !(await this.store.isMember(roomId, user.id))) return "not found";
     const [people, notifying] = await Promise.all([this.store.mentionable(query, roomId, user.id), special && roomId !== null ? this.store.notifyingMentions(roomId, user.id) : []]);
     // In the People tab of a pair, an agent is offered only to its owner (partner pairs).
-    return { people: await this.pairs.taggable(roomId, user.id, people), specialMentions: notifying.filter((mention) => mention.startsWith(query.toLowerCase())) };
+    return { people: await this.withOwners(user.id, await this.pairs.taggable(roomId, user.id, people)), specialMentions: notifying.filter((mention) => mention.startsWith(query.toLowerCase())) };
   }
 
   /**

@@ -5,6 +5,7 @@ import { PeopleContext, type People } from "@/hooks/use-directory";
 import { usePersonCard } from "@/hooks/use-person-card";
 import { personPath } from "@/hooks/use-route";
 import { cn } from "@/lib/utils";
+import { AgentCorner } from "@/partner/agent-of";
 import { isAgent } from "./agent-badge";
 
 /** How many drawings are kept: more people than a page shows at once, so a tab left open doesn't keep everyone it has shown. */
@@ -37,7 +38,8 @@ export const avatarVersionOf = (avatarUrl: string) => Number(new URL(avatarUrl, 
  * the directory lists anyone. A bot's avatar is a circle wherever it shows, so bots stand apart from the
  * people around them.
  */
-export const isBot = (user: User, listed: DirectoryUser | undefined) => listed?.role === "bot" || isAgent(listed ?? user);
+export const isBot = (user: User, listed: DirectoryUser | undefined) =>
+  listed?.role === "bot" || isAgent(listed ?? user) || listed?.owner !== undefined;
 
 interface Props {
   /** Someone, with their avatar's address where it's known, as the directory lists it. */
@@ -49,6 +51,8 @@ interface Props {
   lazy?: boolean;
   /** What screen readers call the image, where it says something, as a boost's does. */
   label?: string;
+  /** Whether an agent's avatar has the chip on its corner (partner layer); a link draws its own, so that its image stays its child. */
+  corner?: boolean;
 }
 
 /**
@@ -60,7 +64,7 @@ interface Props {
  * show people as squares with 6px corners, and the rail and presence as circles; a bot, @ember among
  * them, is a circle everywhere.
  */
-export function UserAvatar({ user, className, square = false, lazy = false, label }: Props) {
+export function UserAvatar({ user, className, square = false, lazy = false, label, corner = true }: Props) {
   const listed = useContext(PeopleContext).get(user.id);
   const served = listed?.avatarUrl ?? user.avatarUrl;
   const [failed, setFailed] = useState<string | null>(null);
@@ -70,7 +74,8 @@ export function UserAvatar({ user, className, square = false, lazy = false, labe
   const placeholder = drawn(listed ?? user);
   const showingServed = Boolean(served && served !== failed);
   const invertDark = showingServed && (listed ? listed.avatarInvertDark : user.avatarInvertDark) === true;
-  return (
+  const owner = corner ? listed?.owner : undefined;
+  const image = (
     <img
       src={showingServed ? served : placeholder}
       alt={label ?? ""}
@@ -82,12 +87,20 @@ export function UserAvatar({ user, className, square = false, lazy = false, labe
         "inline-block size-9 shrink-0 select-none bg-cover object-cover",
         square ? "rounded-[6px]" : "rounded-full",
         invertDark && "dark:invert",
-        className,
+        owner ? "size-full" : className,
         // Last, so a bot's stays a circle whatever corners the place gives people's.
         isBot(user, listed) && "rounded-full",
       )}
       style={loaded ? undefined : { backgroundImage: `url("${placeholder}")` }}
     />
+  );
+  // An agent's avatar has the chip on its corner (partner layer), so the image is wrapped, and the wrapper takes the place's classes.
+  if (!owner) return image;
+  return (
+    <span className={cn("relative inline-block size-9 shrink-0", className, "rounded-full")}>
+      {image}
+      <AgentCorner owner={owner} labelled={label !== undefined} />
+    </span>
   );
 }
 
@@ -138,7 +151,8 @@ export function AvatarLink({ user, className, square = false, lazy, label, reach
         isBot(user, listed) && "rounded-full",
       )}
     >
-      <UserAvatar user={user} square={square} lazy={lazy} label={label} className="size-full" />
+      <UserAvatar user={user} square={square} lazy={lazy} label={label} corner={false} className="size-full" />
+      {listed?.owner && <AgentCorner owner={listed.owner} labelled={label !== undefined} />}
     </PageLink>
   );
 }

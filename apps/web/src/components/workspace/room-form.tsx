@@ -10,6 +10,7 @@ import { ListenerField, type ListenerFieldProps } from "./listener-field";
 import { ListRow, ListSeparator } from "./list-row";
 import { SectionField, type SectionFieldProps } from "./section-field";
 import { AvatarLink } from "./user-avatar";
+import { AgentOfTag } from "@/partner/agent-of";
 
 // The room forms, which New room and a room's settings share: the room's name, icon and sidebar section,
 // who it's for, and Save. A room's settings have whether hangs are allowed in it too, where hangs are on,
@@ -166,7 +167,7 @@ function People<Person extends User>({ everyone, groups, mark }: Pick<Props<Pers
         <Fragment key={index}>
           {index > 0 && <ListSeparator />}
           {group.filter(shown).map((person) => (
-            <ListRow key={person.id} figure={<AvatarLink user={person} className="size-[4ch]" lazy />} name={person.name}>
+            <ListRow key={person.id} figure={<AvatarLink user={person} className="size-[4ch]" lazy />} name={person.name} note={<AgentOfTag user={person} />}>
               {mark(person)}
             </ListRow>
           ))}

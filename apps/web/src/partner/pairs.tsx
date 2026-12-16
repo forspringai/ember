@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import type { PairView, ThreadFollow } from "@ember/protocol/partner";
 import { PageLink } from "@/components/page-link";
 import { roomPath } from "@/hooks/use-route";
 import { cn } from "@/lib/utils";
+import { AgentOfTag } from "./agent-of";
 import { pairs as fetchPairs, setFollowEveryone, stopFollowing, threadFollows } from "./api";
 
 // Paired rooms in the web app (docs/forspring-layer.md): the People | Agents tabs in a room's header, the
@@ -103,7 +104,14 @@ export function FollowingAgents({ roomId, threadId }: { roomId: string; threadId
   return (
     <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b bg-surface px-5 py-2 text-sm max-md:px-3">
       <span className="min-w-0 text-muted-foreground">
-        {active.map(({ agent }) => agent.name).join(", ")} follows this thread, waking for {everyone ? "everyone's messages" : "its owner's messages only"}
+        {active.map(({ agent, owner }, index) => (
+          <Fragment key={agent.id}>
+            {index > 0 && ", "}
+            {agent.name}
+            <AgentOfTag user={agent} owner={owner} />
+          </Fragment>
+        ))}{" "}
+        follows this thread, waking for {everyone ? "everyone's messages" : "its owner's messages only"}
       </span>
       <button type="button" onClick={() => void setMode()} className="min-h-8 cursor-pointer rounded-[9px] border bg-background px-2.5 font-medium touch:min-h-11">
         {everyone ? "Owner only" : "Wake for everyone"}
