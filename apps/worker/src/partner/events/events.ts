@@ -120,6 +120,8 @@ export class PartnerEvents {
   private readonly streams = new Map<string, number[]>();
   private waiting = new Set<() => void>();
   private running: Promise<unknown> = Promise.resolve();
+  /** What a run of deliveries may take, which tests make shorter. */
+  budgetMs = DELIVERY_BUDGET_MS;
 
   constructor(private readonly host: EventsHost) {
     this.store = new EventStore(host.db);
@@ -435,7 +437,7 @@ export class PartnerEvents {
 
   private async runDue(): Promise<number | null> {
     const started = this.now();
-    const deadline = started + DELIVERY_BUDGET_MS;
+    const deadline = started + this.budgetMs;
     if (started - (await this.store.prunedAt()) >= PRUNE_EVERY_MS) await this.store.prune(started);
     await this.store.deleteExpired(new Date(started).toISOString());
     const due = await this.store.due(started, SUBSCRIPTIONS_PER_RUN);

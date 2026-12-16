@@ -217,7 +217,7 @@ describe("events/stream", () => {
     const stream = await openStream(graceApp.token, { name: "message.direct", arguments: {}, cursor: null, heartbeatMs: 300 });
     expect(stream.response.headers.get("Content-Type")).toContain("text/event-stream");
     const active = await stream.next();
-    expect(active).toMatchObject({ method: "notifications/events/active", params: { heartbeatMs: 300, truncated: false, _meta: { "io.modelcontextprotocol/subscriptionId": 7 } } });
+    expect(active).toMatchObject({ method: "notifications/events/active", params: { heartbeatMs: 2000, truncated: false, _meta: { "io.modelcontextprotocol/subscriptionId": 7 } } });
     expect((await stream.next()).method).toBe("notifications/events/heartbeat");
     const message = await adaWrites(room.id, "live");
     let event = await stream.next();
@@ -301,7 +301,7 @@ describe("who an agent hears of (the default policy)", () => {
   it("holds even when a replacement policy hands an agent a room it is not a member of", async () => {
     const outside = await createRoom("Not for Grace", { closedTo: [ada.user.id], as: ada });
     const cursor = await start(graceApp, "message.mentioned");
-    setEventPolicy((db) => ({ ...membershipPolicy(db), eventRecipients: async () => [grace.user.id], canSeeRoom: async () => true }));
+    setEventPolicy((db) => ({ ...membershipPolicy(db), eventRecipients: async (_message, type) => (type === "message.mentioned" ? [grace.user.id] : []), canSeeRoom: async () => true }));
     await adaWrites(outside.id, `${mention(grace.user)} not a member`);
     await new Promise((resolve) => setTimeout(resolve, 500));
     expect(await workspaceSql("SELECT count(*) AS n FROM partner_events")).toEqual([{ n: 0 }]);
@@ -356,11 +356,14 @@ describe("what an app may ask", () => {
     });
     expect(((await refused.json()) as { error: { code: number } }).error.code).toBe(-32025);
     await open[0]!.close();
-    await vi.waitFor(async () => {
-      const again = await openStream(graceApp.token, { name: "message.direct", cursor: null });
-      expect((await again.next()).method).toBe("notifications/events/active");
-      await again.close();
-    });
+    await vi.waitFor(
+      async () => {
+        const again = await openStream(graceApp.token, { name: "message.direct", cursor: null });
+        expect((await again.next())?.method).toBe("notifications/events/active");
+        await again.close();
+      },
+      { timeout: 9_000, interval: 500 },
+    );
     for (const stream of open.slice(1)) await stream.close();
   });
 

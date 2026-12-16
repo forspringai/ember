@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { connectApp, joinAs, rpc, setUpAda, standInForTheInternet } from "./partner-events-support";
+import { agentWithApp, rpc, setUpAda, standInForTheInternet } from "./partner-events-support";
 import { connect, direct, freshDeploy, post, workspaceSql } from "./support";
 
 // Fails with a name for the hook point when an upstream bump moves or removes one of the places MCP Events
@@ -14,8 +14,7 @@ beforeEach(async () => {
 describe("MCP Events hook points", () => {
   it("is called by the MCP endpoint, the Workspace's room events, its alarm and the migrations", async () => {
     const ada = await setUpAda();
-    const grace = await joinAs("Grace Hopper");
-    const app = await connectApp(grace);
+    const { agent: grace, app } = await agentWithApp(ada, ada, "Grace Hopper");
     // outside/endpoint.ts: OutsideAi.answer hands events/* requests on, and the server advertises the extension.
     expect((await rpc(app.token, "events/list")).result?.events, "outside/endpoint.ts no longer hands events/* to partner/events").toHaveLength(4);
     expect((await rpc(app.token, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } })).result?.capabilities?.extensions, "outside/endpoint.ts serverFor no longer advertises io.modelcontextprotocol/events").toHaveProperty("io.modelcontextprotocol/events");

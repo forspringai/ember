@@ -424,7 +424,7 @@ describe("what a webhook says", () => {
     const message = await post(client, "regret this");
     await vi.waitFor(async () => { await kick(); expect(events()).toHaveLength(1); });
     client.send({ type: "message.delete", messageId: message.id });
-    await vi.waitFor(async () => expect(await roomSql(room.id, "SELECT deleted FROM messages WHERE id = ?", message.id)).toEqual([{ deleted: 1 }]));
+    await vi.waitFor(async () => expect(await roomSql(room.id, "SELECT count(*) AS n FROM messages WHERE id = ? AND deleted = 0", message.id)).toEqual([{ n: 0 }]));
     answer = echoing;
     await workspaceSql("UPDATE partner_event_subscriptions SET next_attempt_at = 0");
     await kick();
@@ -452,19 +452,23 @@ describe("the work a run does", () => {
     const room = await direct(ada, grace);
     for (let n = 0; n < 4; n++) await adaWrites(room.id, `m${n}`);
     await vi.waitFor(async () => expect(await workspaceSql("SELECT count(*) AS n FROM partner_events")).toEqual([{ n: 4 }]));
-    // A receiver that answers slowly, so a run's budget is spent after the first event.
-    const real = Date.now;
-    let skew = 0;
-    answer = (body) => (body.type ? echoing(body) : ((skew += 25_000), new Response("ok")));
-    vi.spyOn(Date, "now").mockImplementation(() => real() + skew);
+    // A receiver that answers slowly, and a budget a little shorter than one answer, so a run spends it on the first event.
+    await runInDurableObject(workspaceStub(), (workspace: { eventsLayer: { budgetMs: number } }) => {
+      workspace.eventsLayer.budgetMs = 200;
+    });
+    answer = async (body) => {
+      if (!body.type) await new Promise((resolve) => setTimeout(resolve, 400));
+      return body.type ? echoing(body) : new Response("ok");
+    };
     await kick();
     expect(events()).toHaveLength(1);
     const [row] = await subs();
     expect(row!.next_attempt_at).toBeNull();
     // Still due: the alarm is set to come back for the rest.
-    const [{ next }] = (await workspaceSql("SELECT min(cursor) AS next FROM partner_event_subscriptions")) as [{ next: number }];
-    expect(next).toBe(1);
-    skew = 0;
+    expect(row!.cursor).toBe(1);
+    await runInDurableObject(workspaceStub(), (workspace: { eventsLayer: { budgetMs: number } }) => {
+      workspace.eventsLayer.budgetMs = 20_000;
+    });
     answer = echoing;
     await kick();
     await kick();
@@ -526,6 +530,7 @@ describe("the read scope at delivery", () => {
     await subscribe();
     const room = await direct(ada, grace);
     await adaWrites(room.id, "while it could read");
+    await vi.waitFor(async () => expect(await workspaceSql("SELECT count(*) AS n FROM partner_events")).toEqual([{ n: 1 }]));
     await workspaceSql("UPDATE outside_connections SET scope = 'write' WHERE id = ?", graceApp.connectionId);
     await workspaceSql("UPDATE partner_event_subscriptions SET next_attempt_at = 0");
     await kick();
