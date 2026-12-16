@@ -123,11 +123,11 @@ tripwire test (`apps/worker/test/forspring-layer.test.ts`) has one test per row 
 | | `createRoom`, `changeRoom`, `changeMembers` (beside the wall's check) | `pairs.refusesAgents`: a picked agent is put in no room but its pairs' |
 | | `startDirect` | `pairs.directMembers`: a picked agent only 1:1 with its owner |
 | | constructor `blockConcurrencyWhile` | Reads the wall, then `repairPairs(true)`, in one call |
-| `apps/worker/src/partner/layer.ts` | `setting` | An owner no longer a partner keeps its picked agents' `rooms_picked` |
 | | `deleteRoom`, after the permission check | A room of a pair is not deleted (unlink it first) |
 | | `mentionable`, its answer | In the People tab of a pair an agent is offered only to its owner (`pairs.taggable`) |
 | | methods `pairChangeMembers`, `pairMakeRoom`, `partnerAgentCall` | New: what the pairs lend the layer (membership change without the lock the callers hold, making a room), and the agent's own calls through the MCP tools |
 | `apps/worker/src/partner/layer.ts` | `PartnerCall`, `PartnerAnswer`, `LayerContext`, `answer` | Pair calls go to `context.pairs` (an agent made later is in no pair until it is picked) |
+| `apps/worker/src/partner/layer.ts` | `setting` | An owner no longer a partner keeps its picked agents' `rooms_picked` |
 | `apps/worker/src/partner/routes.ts` | `partnerAction`, `REFUSALS` | `/api/partner/pairs`, `/api/partner/pairs/<id>/agents[/<agent>]`, `/api/partner/follows/<room>/<thread>` (GET, PUT, DELETE) |
 | `apps/worker/src/outside/tools.ts` | `registerTools`, last line; `readRoom`, `readThread`, `searchMessages` | `withSenders` (sender identity for agents); `registerPairTools`: `stop_following` and `post_result`, for an agent's connection that may write |
 | `apps/worker/src/workspace.ts` | `OutsideAccess.agent`, `outsideAccess` | Says a connection is of an agent (an account that belongs to a person), which has the pair tools |
