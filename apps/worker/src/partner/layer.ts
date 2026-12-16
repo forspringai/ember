@@ -1,5 +1,5 @@
 import type { User, UserId } from "@ember/protocol";
-import type { OwnedAccount, PartnerPerson } from "@ember/protocol/partner";
+import type { AccountConnection, OwnedAccount, PartnerPerson } from "@ember/protocol/partner";
 import { statement, type Db, type Statement } from "../db";
 import { sortableId } from "../ids";
 import type { Wall } from "./wall";
@@ -14,7 +14,9 @@ export type PartnerCall =
   | { op: "invite"; emailAddresses: string[] }
   | { op: "create-account"; name: string; ownerId: UserId }
   | { op: "accounts" }
-  | { op: "people" };
+  | { op: "people" }
+  | { op: "connections"; accountId: UserId }
+  | { op: "disconnect"; accountId: UserId; connectionId: string };
 
 /** What a call answers, or why it can't. */
 export type PartnerAnswer =
@@ -23,7 +25,9 @@ export type PartnerAnswer =
   | { ok: true; account: OwnedAccount }
   | { ok: true; accounts: OwnedAccount[] }
   | { ok: true; people: PartnerPerson[] }
-  | { ok: false; error: "forbidden" | "not found" | "own role" | "bot" | "in open rooms" | "name refused" | "not a person" };
+  | { ok: true; connections: AccountConnection[] }
+  | { ok: true; disconnected: boolean }
+  | { ok: false; error: "forbidden" | "not found" | "own role" | "bot" | "name refused" | "not a person" | "invite instead" };
 
 /** What the Workspace lends the layer: its storage, the wall, and the few things of its own the layer needs. */
 export interface LayerContext {
@@ -44,11 +48,8 @@ const addressOf = (id: UserId) => `account-${id}@owned.invalid`;
 /** Puts someone in every open room, as an ordinary member is. */
 const GRANT_OPEN_ROOMS = `INSERT INTO memberships (room_id, user_id, created_at, updated_at) SELECT id, ?1, ?2, ?2 FROM rooms WHERE kind = 'open' ON CONFLICT DO NOTHING`;
 
-/** Whether `userId` is in an open room. */
-const IN_OPEN_ROOM = `SELECT 1 FROM memberships JOIN rooms ON rooms.id = memberships.room_id WHERE memberships.user_id = ? AND rooms.kind = 'open' LIMIT 1`;
-
 /** The accounts that belong to people, with the person each belongs to. */
-const OWNED = `SELECT users.id, users.name, users.partner, owners.id AS owner_id, owners.name AS owner_name FROM users JOIN users AS owners ON owners.id = users.owner_id
+const OWNED = `SELECT users.id, users.name, users.partner, owners.id AS owner_id, owners.name AS owner_name FROM users JOIN users AS owners ON owners.id = users.owner_id AND owners.status = 0
   WHERE users.status = 0 ORDER BY lower(users.name), users.id`;
 
 interface OwnedRow {
@@ -75,7 +76,7 @@ export async function ownersOf(db: Db, ids: readonly UserId[]): Promise<Map<User
 
 /** Whether `userId` may connect an AI app as the account `accountId`: an administrator may, and so may its owner. */
 export async function mayConnectAs(context: Pick<LayerContext, "db" | "isAdministrator">, userId: UserId, accountId: UserId): Promise<boolean> {
-  const [row] = await context.db.all<{ owner_id: UserId }>(`SELECT owner_id FROM users WHERE id = ? AND owner_id IS NOT NULL AND status = 0`, accountId);
+  const [row] = await context.db.all<{ owner_id: UserId }>(`SELECT owner_id FROM users WHERE id = ? AND owner_id IS NOT NULL AND status = 0 AND EXISTS (SELECT 1 FROM users AS owners WHERE owners.id = users.owner_id AND owners.status = 0)`, accountId);
   return row !== undefined && (row.owner_id === userId || (await context.isAdministrator(userId)));
 }
 
@@ -88,6 +89,15 @@ export async function invitedAsPartner(db: Db, emailAddress: string): Promise<bo
 export async function spendPartnerInvitation(db: Db, emailAddress: string): Promise<void> {
   await db.run(`DELETE FROM partner_invitations WHERE email_address = lower(?)`, emailAddress);
 }
+
+/**
+ * For someone who joins by signing in elsewhere (SSO, Memberful): marks them a partner, before they're
+ * given any room, if their address was invited as one, and spends the invitation.
+ */
+export const joiningAsInvitedPartner = (userId: UserId, emailAddress: string | null): Statement[] => [
+  statement(`UPDATE users SET partner = 1, rooms_picked = 1 WHERE id = ?1 AND EXISTS (SELECT 1 FROM partner_invitations WHERE email_address = lower(?2))`, userId, emailAddress),
+  statement(`DELETE FROM partner_invitations WHERE email_address = lower(?1) AND EXISTS (SELECT 1 FROM users WHERE id = ?2 AND partner = 1)`, emailAddress, userId),
+];
 
 /** Marks `userId`, just added as a partner, as one, in the same batch as the rest of their joining. */
 export const markJoinedPartner = (userId: UserId): Statement => statement(`UPDATE users SET partner = 1, rooms_picked = 1 WHERE id = ?`, userId);
@@ -104,6 +114,20 @@ export async function answer(context: LayerContext, user: User, call: PartnerCal
       const rows = await db.all<{ id: UserId; name: string; partner: number }>(`SELECT id, name, partner FROM users WHERE status = 0 AND role <> 2 AND guest = 0 AND owner_id IS NULL ORDER BY lower(name), id`);
       return { ok: true, people: rows.map((row) => ({ id: row.id, name: row.name, partner: row.partner === 1 })) };
     }
+    case "connections":
+    case "disconnect": {
+      if (!(await mayConnectAs(context, user.id, call.accountId))) return refused("not found");
+      if (call.op === "disconnect") {
+        const [gone] = await db.all<{ id: string }>(`DELETE FROM outside_connections WHERE id = ? AND user_id = ? RETURNING id`, call.connectionId, call.accountId);
+        await db.run(`DELETE FROM outside_spent_tokens WHERE connection_id NOT IN (SELECT id FROM outside_connections)`);
+        return { ok: true, disconnected: gone !== undefined };
+      }
+      const rows = await db.all<{ id: string; client_name: string; created_at: string; used_at: string | null }>(
+        `SELECT id, client_name, created_at, used_at FROM outside_connections WHERE user_id = ? AND access_digest IS NOT NULL ORDER BY created_at DESC, id DESC`,
+        call.accountId,
+      );
+      return { ok: true, connections: rows.map((row) => ({ id: row.id, clientName: row.client_name, createdAt: row.created_at, usedAt: row.used_at })) };
+    }
     case "invite": {
       if (!administrator) return refused("forbidden");
       const now = new Date().toISOString();
@@ -119,11 +143,9 @@ export async function answer(context: LayerContext, user: User, call: PartnerCal
       if (person.role === 2) return refused("bot");
       if (person.guest === 1 || person.owner_id !== null) return refused("not a person");
       const now = new Date().toISOString();
-      if (call.partner && !wall.isPartner(call.userId)) {
-        // Taking someone out of the open rooms would close their sockets in each, which only leaving does; invite people as partners instead.
-        if ((await db.all(IN_OPEN_ROOM, call.userId)).length > 0) return refused("in open rooms");
-        await db.batch(setting(call.userId, true, now));
-      } else if (!call.partner && wall.isPartner(call.userId)) {
+      // An existing member is never made a partner: they have rooms, and a history in them, that no wall can take back. Invite people as partners.
+      if (call.partner && !wall.isPartner(call.userId)) return refused("invite instead");
+      if (!call.partner && wall.isPartner(call.userId)) {
         await db.batch([...setting(call.userId, false, now), statement(GRANT_OPEN_ROOMS, call.userId, now)]);
       }
       await wall.load();

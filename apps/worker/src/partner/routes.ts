@@ -18,7 +18,7 @@ const REFUSALS: Record<Extract<PartnerAnswer, { ok: false }>["error"], [number, 
   "not found": [404, "Not found"],
   "own role": [403, "Administrators can't change their own role"],
   bot: [403, "Bots can't be partners"],
-  "in open rooms": [409, "They're in rooms open to everyone already. Invite people as partners instead"],
+  "invite instead": [409, "Someone who is a member already can't be made a partner. Invite them as a partner instead"],
   "name refused": [422, "That name can't be used"],
   "not a person": [422, "That has to be a person with an account of their own"],
 };
@@ -42,6 +42,15 @@ async function invitePartners(request: Request, env: Env): Promise<Response> {
   return recorded.ok ? invite(request, env) : recorded;
 }
 
+/** Runs `then` with the path segment `segment` as text, or answers 404 for malformed percent-encoding, which names nobody. */
+function withSegment(segment: string, then: (text: string) => Promise<Response>): Promise<Response> {
+  try {
+    return then(decodeURIComponent(segment));
+  } catch {
+    return Promise.resolve(problem(404, "Not found"));
+  }
+}
+
 /** What answers a request to the partner layer, if it's one of its routes. */
 export function partnerAction(request: Request, env: Env, pathname: string): (() => Promise<Response>) | null {
   if (pathname === "/api/partner/invitations" && request.method === "POST") return () => invitePartners(request, env);
@@ -52,11 +61,16 @@ export function partnerAction(request: Request, env: Env, pathname: string): (()
       const given = parseOwnedAccountRequest(await jsonBodyOf(request));
       return given ? ask(request, env, { op: "create-account", ...given }) : problem(422, "Give a name and the person it belongs to");
     };
+  const connections = pathname.match(/^\/api\/partner\/accounts\/([^/]+)\/connections$/);
+  if (connections && request.method === "GET") return () => withSegment(connections[1]!, (accountId) => ask(request, env, { op: "connections", accountId }));
+  const connection = pathname.match(/^\/api\/partner\/accounts\/([^/]+)\/connections\/([^/]+)$/);
+  if (connection && request.method === "DELETE")
+    return () => withSegment(connection[1]!, (accountId) => withSegment(connection[2]!, (connectionId) => ask(request, env, { op: "disconnect", accountId, connectionId })));
   const person = pathname.match(/^\/api\/partner\/people\/([^/]+)$/);
   if (person && request.method === "PUT")
     return async () => {
       const given = parsePartnerChange(await jsonBodyOf(request));
-      return given ? ask(request, env, { op: "set-partner", userId: decodeURIComponent(person[1]!), partner: given.partner }) : problem(422, "Say whether they're a partner");
+      return given ? withSegment(person[1]!, (userId) => ask(request, env, { op: "set-partner", userId, partner: given.partner })) : problem(422, "Say whether they're a partner");
     };
   return null;
 }

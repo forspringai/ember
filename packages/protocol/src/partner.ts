@@ -25,6 +25,14 @@ export interface PartnerPerson {
   partner: boolean;
 }
 
+/** An AI app connected as an account that belongs to a person, as its owner lists it. */
+export interface AccountConnection {
+  id: string;
+  clientName: string;
+  createdAt: string;
+  usedAt: string | null;
+}
+
 /** The longest name an owned account takes. */
 export const MAX_OWNED_ACCOUNT_NAME_LENGTH = 100;
 

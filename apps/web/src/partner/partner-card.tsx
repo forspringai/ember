@@ -111,7 +111,7 @@ export function PartnerCard() {
           <li key={person.id} className="flex min-h-11 items-center gap-3 border-b py-1">
             <span className="flex-1">{person.name}</span>
             <label className="flex items-center gap-[1ch]">
-              <input type="checkbox" checked={person.partner} disabled={busy} onChange={(event) => void attempt(() => setPartner(person.id, event.target.checked))} className="size-4 accent-foreground" />
+              <input type="checkbox" checked={person.partner} disabled={busy || !person.partner} onChange={(event) => void attempt(() => setPartner(person.id, event.target.checked))} className="size-4 accent-foreground" />
               <span>Partner</span>
             </label>
           </li>

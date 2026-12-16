@@ -83,7 +83,7 @@ import { ALL_HANG_SOUNDS, DEFAULT_HANG_VIDEO, isHangVideoQuality, PAST_HANGS_LIS
 import { DEFAULT_GROUPS_CLAIM, DEFAULT_SSO_NAME } from "@ember/protocol/sso";
 import { SPECIAL_MENTIONS, type SpecialMention } from "@ember/richtext";
 import { statement, type Db, type Statement } from "./db";
-import { markJoinedPartner } from "./partner/layer";
+import { joiningAsInvitedPartner, markJoinedPartner } from "./partner/layer";
 import { Wall } from "./partner/wall";
 import type { StoredPicture } from "./files/pictures";
 import { INVITATION_TTL_SECONDS, invitationPayload, messagePayload, type PushPayload } from "./push/payload";
@@ -4297,6 +4297,12 @@ const MENTIONABLE_PEOPLE = `SELECT ${DIRECTORY_COLUMNS} FROM users
   WHERE status = ${ACTIVE} AND (name LIKE '%' || ?1 || '%' OR username LIKE ?1 || '%') AND ${askedBy("?2")}
   ORDER BY lower(name), id LIMIT ${MENTIONABLE_PAGE}`;
 
+/** The same for a partner (partner layer): only people who share a room with ?2, with ?1's `%`, `_` and `\` taken as themselves, as the page is cut. */
+const MENTIONABLE_SHARED_PEOPLE = `SELECT ${DIRECTORY_COLUMNS} FROM users
+  WHERE status = ${ACTIVE} AND (name LIKE '%' || ?1 || '%' ESCAPE '\\' OR username LIKE ?1 || '%' ESCAPE '\\') AND ${askedBy("?2")}
+    AND (users.id = ?2 OR users.id IN (SELECT other.user_id FROM memberships AS mine JOIN memberships AS other ON other.room_id = mine.room_id WHERE mine.user_id = ?2))
+  ORDER BY lower(name), id LIMIT ${MENTIONABLE_PAGE}`;
+
 /** The same of room ?2's members (`Current.user.rooms.find(room_id).users`), for ?3. */
 const MENTIONABLE_MEMBERS = `SELECT ${DIRECTORY_COLUMNS}
   FROM memberships JOIN users ON users.id = memberships.user_id
@@ -4347,7 +4353,7 @@ const ROOM_TO_DELETE = `SELECT rooms.kind, ${CAN_ADMINISTER}
 
 /** Puts someone new in every open room. */
 const GRANT_OPEN_ROOMS_TO_USER = `INSERT INTO memberships (room_id, user_id, created_at, updated_at)
-  SELECT id, ?, ?, ? FROM rooms WHERE kind = 'open' ON CONFLICT DO NOTHING`;
+  SELECT id, ?1, ?2, ?3 FROM rooms WHERE kind = 'open' AND (SELECT rooms_picked FROM users WHERE users.id = ?1) IS NULL ON CONFLICT DO NOTHING`;
 
 /**
  * Puts every active person in an open room, keeping the memberships they already have, and answers whom
@@ -4944,6 +4950,7 @@ export class WorkspaceStore {
       ),
       ...this.keepingRefresh(account, kept),
       statement(INSERT_IDENTITY_SESSION, sessionId, person.id, tokenDigest, client.ip, client.userAgent, now, account.issuer, kept.sid),
+      ...joiningAsInvitedPartner(person.id, person.emailAddress),
       statement(GRANT_OPEN_ROOMS_TO_USER, person.id, now, now),
       queueingJoinLinesOf(person.id, now, joinLinesEverywhere),
       statement(SPEND_EMAIL_LINKS, person.emailAddress),
@@ -6224,7 +6231,7 @@ export class WorkspaceStore {
   /** The hangs that are over in the rooms someone is in and hasn't hidden, the latest to have started first, as many as the Hangs page lists. */
   async pastHuddles(userId: UserId): Promise<PastHang[]> {
     const rows = await this.db.all<PastHangRow>(PAST_HANGS_FOR_USER, userId, PAST_HANGS_LISTED);
-    return rows.map((row) => ({ ...row, userIds: JSON.parse(row.userIds) as UserId[] }));
+    return Promise.all(rows.map(async (row) => ({ ...row, userIds: [...(await this.wall.visible(userId, JSON.parse(row.userIds) as UserId[]))] })));
   }
 
   /**
@@ -6712,8 +6719,9 @@ export class WorkspaceStore {
    * room `roomId`'s members, or anyone's when it's null.
    */
   async mentionable(query: string, roomId: RoomId | null, askerId: UserId): Promise<DirectoryEntry[]> {
-    const rows =
-      roomId === null ? await this.db.all<DirectoryRow>(MENTIONABLE_PEOPLE, query, askerId) : await this.db.all<DirectoryRow>(MENTIONABLE_MEMBERS, query, roomId, askerId);
+    // A partner is offered only people they share a room with, chosen before the page is cut (partner layer).
+    const anywhere = this.wall.isPartner(askerId) ? this.db.all<DirectoryRow>(MENTIONABLE_SHARED_PEOPLE, query.replace(/[\\%_]/g, "\\$&"), askerId) : this.db.all<DirectoryRow>(MENTIONABLE_PEOPLE, query, askerId);
+    const rows = roomId === null ? await anywhere : await this.db.all<DirectoryRow>(MENTIONABLE_MEMBERS, query, roomId, askerId);
     return this.wall.filter(askerId, rows.map(directoryEntry));
   }
 
@@ -7507,7 +7515,7 @@ export class WorkspaceStore {
     return {
       ...settings,
       ...(canChangeListener && assistant.found === 1 && { listeners, ...(unavailable && { unavailableListener: unavailable }) }),
-      people: people.map((person) => ({ ...person, member: person.member === 1 })),
+      people: (await this.wall.filter(userId, people)).map((person) => ({ ...person, member: person.member === 1 })),
       sections: settings.canAdminister ? sectionOptionsOf(sections, rooms) : [],
     };
   }

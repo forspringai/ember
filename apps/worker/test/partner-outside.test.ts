@@ -184,3 +184,60 @@ describe("The partner card's list", () => {
     expect(people.find(({ name }) => name === bea.user.name)?.partner).toBe(false);
   });
 });
+
+describe("Connecting as an account, and what ends it", () => {
+  /** The answer to a request to connect as `account`, sent by `session`, with a real client. */
+  async function answerAs(session: Session, account: string): Promise<Response> {
+    const registered = await api("/oauth/register", { method: "POST", headers: { "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.9" }, body: JSON.stringify({ client_name: "Claude", redirect_uris: [BACK] }) });
+    const clientId = ((await registered.json()) as { client_id: string }).client_id;
+    const ask = { responseType: "code", clientId, redirectUri: BACK, state: "kept", codeChallenge: challenge, codeChallengeMethod: "S256", scope: "read", resource: MCP };
+    return api("/api/outside/answers", { method: "POST", headers: as(session), body: JSON.stringify({ ask, allow: true, as: account }) });
+  }
+
+  it("refuses, with 403 and nothing else, anyone's account but their own, and anything that isn't one", async () => {
+    const { ada, bea, pat, quinn } = await world();
+    const patsAgent = await accountOf(ada, pat, "Pat's agent");
+    const quinnsAgent = await accountOf(ada, quinn, "Quinn's agent");
+    const gone = await accountOf(ada, bea, "Bea's old agent");
+    await workspaceSql("UPDATE users SET status = 1 WHERE id = ?", gone.id);
+    const bot = "00000000-bot";
+    await workspaceSql("INSERT INTO users (id, name, role, status, created_at, updated_at) VALUES (?, 'A bot', 2, 0, 'now', 'now')", bot);
+    for (const [who, account, why] of [
+      [pat, quinnsAgent.id, "another partner's account"],
+      [pat, bea.user.id, "a plain person"],
+      [pat, "00000000ember", "@ember"],
+      [pat, bot, "a bot"],
+      [bea, gone.id, "a deactivated account"],
+      [bea, patsAgent.id, "someone else's account"],
+    ] as const) {
+      expect((await answerAs(who, account)).status, `connecting as ${why}`).toBe(403);
+    }
+    expect((await answerAs(pat, patsAgent.id)).status).toBe(200);
+    expect((await answerAs(ada, patsAgent.id)).status).toBe(200);
+  });
+
+  it("ends an account's connections when its owner is removed, and lets the owner list and end them", async () => {
+    const { ada, bea, pat } = await world();
+    const account = await accountOf(ada, pat, "Pat's agent");
+    const token = await connected(pat, account.id);
+    expect((await called(token, "list_rooms")).isError).toBeFalsy();
+    const listed = async (session: Session) => api(`/api/partner/accounts/${account.id}/connections`, { headers: as(session) });
+    const { connections } = (await (await listed(pat)).json()) as { connections: Array<{ id: string }> };
+    expect(connections).toHaveLength(1);
+    expect((await listed(bea)).status, "someone else lists an account's connections").toBe(404);
+    // Removing the owner ends what the account's apps can do.
+    expect((await api(`/api/account/users/${pat.user.id}`, { method: "DELETE", headers: as(ada) })).status).toBe(200);
+    const asked = await api("/mcp", { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", Authorization: `Bearer ${token}` }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }) });
+    expect(asked.status, "an account's app still answers once its owner is gone").toBe(401);
+  });
+
+  it("lets an owner end their account's connection", async () => {
+    const { ada, pat } = await world();
+    const account = await accountOf(ada, pat, "Pat's agent");
+    const token = await connected(pat, account.id);
+    const [{ id }] = ((await (await api(`/api/partner/accounts/${account.id}/connections`, { headers: as(pat) })).json()) as { connections: Array<{ id: string }> }).connections as [{ id: string }];
+    expect((await api(`/api/partner/accounts/${account.id}/connections/${id}`, { method: "DELETE", headers: as(pat) })).status).toBe(200);
+    const asked = await api("/mcp", { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", Authorization: `Bearer ${token}` }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }) });
+    expect(asked.status).toBe(401);
+  });
+});

@@ -98,6 +98,48 @@ export class Wall {
     return kept;
   }
 
+  /** Whether any of room `roomId`'s members is walled. */
+  async hasPartnerMember(roomId: string): Promise<boolean> {
+    if (!this.hasPartners()) return false;
+    return (await this.db.all(`SELECT 1 FROM memberships WHERE room_id = ?1 AND user_id IN (SELECT value FROM json_each(?2)) LIMIT 1`, roomId, JSON.stringify(this.partnerIds()))).length > 0;
+  }
+
+  /** Who is in room `roomId`. */
+  private async memberIds(roomId: string): Promise<UserId[]> {
+    return (await this.db.all<{ user_id: UserId }>(`SELECT user_id FROM memberships WHERE room_id = ?`, roomId)).map(({ user_id: id }) => id);
+  }
+
+  /**
+   * Whether putting `added` in a room whose members are `existing` (or in a new one, `roomId` null) is
+   * refused: only an administrator may put a partner in a room, and no two partners who share no other
+   * room are put in one.
+   */
+  async refusesMembers(administrator: boolean, roomId: string | null, added: readonly UserId[]): Promise<boolean> {
+    if (!this.hasPartners()) return false;
+    const existing = roomId === null ? [] : await this.memberIds(roomId);
+    const newPartners = added.filter((id) => this.isPartner(id) && !existing.includes(id));
+    if (newPartners.length === 0) return false;
+    if (!administrator) return true;
+    const together = [...new Set([...existing, ...added])].filter((id) => this.isPartner(id));
+    for (const partner of newPartners) {
+      const sharing = await this.sharing(partner);
+      if (together.some((other) => other !== partner && !sharing.has(other))) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Whom of `ids` a message written in room `roomId` may mention by name: anyone, unless the room has a
+   * partner in it, and then only the room's members, so that what the message says shows no one a
+   * partner can't see. A message in a room we can't name (null) mentions no one while partners exist.
+   */
+  async mentionable(roomId: string | null, ids: UserId[]): Promise<UserId[]> {
+    if (!this.hasPartners() || ids.length === 0) return ids;
+    if (roomId === null) return [];
+    if (!(await this.hasPartnerMember(roomId))) return ids;
+    return (await this.db.all<{ user_id: UserId }>(`SELECT user_id FROM memberships WHERE room_id = ?1 AND user_id IN (SELECT value FROM json_each(?2))`, roomId, JSON.stringify(ids))).map(({ user_id: id }) => id);
+  }
+
   /** The partners, but `subjectId`, who share no room with them: whom nothing about `subjectId` is told to. */
   async hiddenFrom(subjectId: UserId): Promise<UserId[]> {
     if (!this.hasPartners()) return [];

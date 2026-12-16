@@ -1414,7 +1414,7 @@ export class Workspace extends DurableObject<Env> {
   private broadcast(frame: WorkspaceServerFrame): void {
     // A frame about one person doesn't reach the partners who share no room with them (partner layer).
     const hidden = this.wall.hiddenFromFrame(frame);
-    if (hidden) return void hidden.then((userIds) => this.tellAllBut(userIds, frame));
+    if (hidden) return void hidden.then((userIds) => this.tellAllBut(userIds, frame)).catch((error) => console.error("Could not tell the partners apart for a frame", error));
     const data = JSON.stringify(frame);
     for (const socket of this.ctx.getWebSockets()) {
       try {
@@ -1664,7 +1664,7 @@ export class Workspace extends DurableObject<Env> {
     const sso = canAdminister ? await ssoProviderOf(this.env, account.sso) : null;
     return {
       account: await this.shownAccount(account),
-      joinCode: canAdminister || !session.guest ? account.joinCode : null,
+      joinCode: canAdminister || (!session.guest && !this.wall.isPartner(session.user.id)) ? account.joinCode : null,
       canAdminister,
       ...(await this.memberfulSettings(account, canAdminister)),
       email: await this.emailSettings(account),
@@ -3383,12 +3383,15 @@ export class Workspace extends DurableObject<Env> {
       let welcomed: DirectRoom[];
       try {
         const now = new Date(session.lastActiveAt).toISOString();
-        const welcomes = await this.welcomes();
+        // Someone invited as a partner is welcomed by no one (partner layer).
+        const invitedPartner = person.emailAddress !== null && (await invitedAsPartner(this.db, person.emailAddress));
+        const welcomes = invitedPartner ? [] : await this.welcomes();
         welcomed = await this.store.createLinkedMember(person, linkedAccountOf(issuer, member), via, readAt, welcomes, session.id, tokenDigest, client, now, kept, await this.joinLinesEverywhere());
       } catch (error) {
         if (member.emailAddress !== null && (await this.store.hasEmailAddress(member.emailAddress))) return "taken";
         throw error;
       }
+      await this.wall.load();
       // For the join lines it queued.
       await this.wakeAt(session.lastActiveAt);
       this.linkedSites.add(issuer);
@@ -4704,11 +4707,13 @@ export class Workspace extends DurableObject<Env> {
   }
 
   /** `people`, each account that belongs to a person with the person it belongs to, as the people directory lists them. */
-  private async withOwners<T extends { id: UserId }>(people: T[]): Promise<Array<T & { owner?: { id: UserId; name: string } }>> {
+  private async withOwners<T extends { id: UserId }>(viewerId: UserId, people: T[]): Promise<Array<T & { owner?: { id: UserId; name: string } }>> {
     const owned = this.wall.ownedAmong(people.map(({ id }) => id));
     if (owned.length === 0) return people;
     const owners = await ownersOf(this.db, owned);
-    return people.map((person) => (owners.has(person.id) ? { ...person, owner: owners.get(person.id)! } : person));
+    // The owner's name is shown to those who are told of the owner.
+    const seen = await this.wall.visible(viewerId, [...owners.values()].map(({ id }) => id));
+    return people.map((person) => (owners.has(person.id) && seen.has(owners.get(person.id)!.id) ? { ...person, owner: owners.get(person.id)! } : person));
   }
 
   /** Whether the person `credentials` signs in is an administrator now, or null without a valid session. */
@@ -4743,6 +4748,7 @@ export class Workspace extends DurableObject<Env> {
     if (!user) return null;
     return this.oneAtATime(async () => {
       if (!(await this.mayCreateRoomsAs(user.id))) return "forbidden";
+      if (room.kind === "closed" && (await this.wall.refusesMembers(await this.store.isAdministrator(user.id), null, room.memberIds))) return "forbidden";
       if (await this.hasBlockedWord(room.name)) return "blocked words";
       const chosen = room.section === undefined ? null : await this.chosenSection(room.section, user.id);
       if (typeof chosen === "string") return chosen;
@@ -4826,7 +4832,7 @@ export class Workspace extends DurableObject<Env> {
    */
   async directory(credentials: Credentials): Promise<DirectoryEntry[] | null> {
     const user = await this.authenticate(credentials);
-    return user && this.withOwners(await this.store.directory(user.id));
+    return user && this.withOwners(user.id, await this.store.directory(user.id));
   }
 
   /**
@@ -4841,7 +4847,7 @@ export class Workspace extends DurableObject<Env> {
     const [person, administrator] = await Promise.all([this.store.personWithProfile(userId), this.store.isAdministrator(session.user.id)]);
     if (!person || (person.keptFor === "admin-dms" && !administrator) || !(await this.wall.sees(session.user.id, userId))) return "not found";
     const agent = person.agent ? await this.store.agentProfile(userId) : null;
-    const [shown] = await this.withOwners([person]);
+    const [shown] = await this.withOwners(session.user.id, [person]);
     if (administrator) {
       const transferable = person.status === "active" && person.role !== "bot";
       return { person: shown!, transfer: transferable ? { userId: person.id, sessionId: session.id, shownAt: Date.now() } : null, agent };
@@ -6418,6 +6424,9 @@ export class Workspace extends DurableObject<Env> {
       const found = await this.store.roomToChange(roomId, user.id);
       if (!found) return "not found";
       if (!found.canAdminister) return "forbidden";
+      // Opening a room takes in everyone, which no room with a partner in it may (partner layer).
+      if (changes.kind === "open" && found.room.kind !== "open" && (await this.wall.hasPartnerMember(roomId))) return "forbidden";
+      if (changes.memberIds && (await this.wall.refusesMembers(await this.store.isAdministrator(user.id), roomId, changes.memberIds))) return "forbidden";
       const allowed = found.room.huddles !== false;
       const mentionsAllowed = found.room.channelMentions !== false;
       // Switches sent as they are turn nothing on or off, which anyone who can change the room may send.
@@ -6484,6 +6493,7 @@ export class Workspace extends DurableObject<Env> {
       if (!found) return "not found";
       if (!found.canAdminister) return "forbidden";
       if (found.room.kind !== "closed") return "open";
+      if (await this.wall.refusesMembers(await this.store.isAdministrator(user.id), roomId, change.addedIds)) return "forbidden";
       if (change.addedIds.length === 0 && change.removedIds.length === 0) return found.room;
       const now = Date.now();
       // As when signing out, until the database says it queued nothing.
@@ -6741,8 +6751,8 @@ export class Workspace extends DurableObject<Env> {
    * The people of `ids` who exist, whatever their status, for a room naming the people a message
    * mentions.
    */
-  async mentionedPeople(ids: UserId[]): Promise<User[]> {
-    return this.store.peopleWithIds(ids);
+  async mentionedPeople(ids: UserId[], roomId: RoomId | null = null): Promise<User[]> {
+    return this.store.peopleWithIds(await this.wall.mentionable(roomId, ids));
   }
 
   /**
@@ -6750,7 +6760,9 @@ export class Workspace extends DurableObject<Env> {
    * text: an open room by its name, and a private one as "private room", since not everyone who reads
    * the text, in a notification or a search, is in it.
    */
-  async mentionedRooms(ids: RoomId[]): Promise<MentionRoom[]> {
+  async mentionedRooms(ids: RoomId[], roomId: RoomId | null = null): Promise<MentionRoom[]> {
+    // Written where a partner reads, a room is named no more than a person (partner layer).
+    if (this.wall.hasPartners() && (roomId === null || (await this.wall.hasPartnerMember(roomId)))) return [];
     return (await this.store.mentionedRooms(ids)).map(({ id, name }) => ({ id, name: name ?? PRIVATE_ROOM_NAME }));
   }
 

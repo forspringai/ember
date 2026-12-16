@@ -88,7 +88,8 @@ const connection = (row: ConnectionRow): StoredOutsideConnection => ({
 // A connection is good only while its person is: active, and not someone who signed in with just a name.
 const CONNECTIONS = `SELECT c.id, c.user_id, c.client_id, c.client_name, c.redirect_uri, c.scope, c.resource, c.code_challenge, c.code_expires_at,
     c.access_digest, c.refresh_expires_at, c.created_at, c.used_at
-  FROM outside_connections AS c JOIN users ON users.id = c.user_id AND users.status = ${ACTIVE} AND users.guest = 0`;
+  FROM outside_connections AS c JOIN users ON users.id = c.user_id AND users.status = ${ACTIVE} AND users.guest = 0
+    AND (users.owner_id IS NULL OR EXISTS (SELECT 1 FROM users AS owners WHERE owners.id = users.owner_id AND owners.status = ${ACTIVE} AND owners.guest = 0))`;
 
 const SET_OUTSIDE_AI = setSetting("outside_ai");
 
