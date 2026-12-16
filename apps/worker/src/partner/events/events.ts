@@ -446,6 +446,9 @@ export class PartnerEvents {
 
   private async runDue(): Promise<number | null> {
     const started = this.now();
+    // Nothing can be due, nor worth pruning, while no app has asked for events.
+    this.listening ??= await this.store.anyConnection(new Date(started).toISOString());
+    if (!this.listening) return null;
     const deadline = started + this.budgetMs;
     if (started - (await this.store.prunedAt()) >= PRUNE_EVERY_MS) await this.store.prune(started);
     await this.store.deleteExpired(new Date(started).toISOString());
