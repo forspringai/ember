@@ -86,7 +86,6 @@ export async function rpc(token: string | null, method: string, params: Record<s
   });
   const text = await response.text();
   const sent = response.headers.get("Content-Type")?.includes("event-stream") ? (text.split("\n").find((line) => line.startsWith("data: "))?.slice(6) ?? "{}") : text;
-  if (method === "server/discover") console.log("RPC", response.status, text.slice(0, 400));
   const body = (text === "" ? {} : JSON.parse(sent)) as Pick<Answered, "result" | "error">;
   return { status: response.status, ...body };
 }
