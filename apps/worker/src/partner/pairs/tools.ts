@@ -63,7 +63,16 @@ async function postResult(env: Env, access: OutsideAccess, { thread, text, agent
   return { posted: sent.id, thread, agents_thread: messageLink(target.agentsRoomId, agentsMessage) };
 }
 
-const TOOLS = [
+interface Tool {
+  name: string;
+  title: string;
+  description: string;
+  takes: Record<string, { type: string; description: string }>;
+  required: string[];
+  run: (env: Env, access: OutsideAccess, given: Record<string, unknown>) => Promise<unknown>;
+}
+
+const TOOLS: Tool[] = [
   {
     name: "stop_following",
     title: "Stop following a thread",
