@@ -454,33 +454,31 @@ describe("the work a run does", () => {
     const room = await direct(ada, grace);
     for (let n = 0; n < 4; n++) await adaWrites(room.id, `m${n}`);
     await vi.waitFor(async () => expect(await workspaceSql("SELECT count(*) AS n FROM partner_events")).toEqual([{ n: 4 }]));
-    // A receiver that answers slowly, and a budget shorter than one answer, so a run spends it on the first event.
-    await runInDurableObject(workspaceStub(), (workspace: unknown) => {
-      (workspace as { eventsLayer: { budgetMs: number } }).eventsLayer.budgetMs = 200;
-    });
+    // A receiver whose every answer takes 25 seconds on the layer's clock, which is a run's whole budget.
+    let skew = 0;
     let answered = 0;
-    answer = async (body) => {
+    const perRun: number[] = [];
+    await runInDurableObject(workspaceStub(), (workspace: unknown) => {
+      const layer = (workspace as { eventsLayer: { host: { now?: () => number }; runDue(): Promise<number | null> } }).eventsLayer;
+      layer.host.now = () => Date.now() + skew;
+      const run = layer.runDue.bind(layer);
+      layer.runDue = async () => {
+        const before = answered;
+        const next = await run();
+        perRun.push(answered - before);
+        return next;
+      };
+    });
+    answer = (body) => {
       if (body.type) return echoing(body);
-      await new Promise((resolve) => setTimeout(resolve, 400));
       answered++;
+      skew += 25_000;
       return new Response("ok");
     };
     await workspaceSql("UPDATE partner_event_subscriptions SET next_attempt_at = NULL");
-    // One run, asked for directly with the alarm cleared, so no other run sends beside it.
-    const next = await runInDurableObject(workspaceStub(), async (workspace: unknown, state: DurableObjectState) => {
-      await state.storage.deleteAlarm();
-      return (workspace as { eventsLayer: { deliverDue(): Promise<number | null> } }).eventsLayer.deliverDue();
-    });
-    expect(next).not.toBeNull();
-    // Each answer takes 400 ms, so a second one could not have been answered yet.
-    expect(answered).toBe(1);
-    const [row] = await subs();
-    expect(row).toMatchObject({ cursor: 1, next_attempt_at: null });
-    await runInDurableObject(workspaceStub(), (workspace: unknown) => {
-      (workspace as { eventsLayer: { budgetMs: number } }).eventsLayer.budgetMs = 20_000;
-    });
-    answer = echoing;
-    await vi.waitFor(async () => { await kick(); expect(events().length).toBe(4); });
+    await vi.waitFor(async () => { await kick(); expect(answered).toBe(4); });
+    // Every run stopped after the one event that spent its budget, and left the rest due for the next.
+    expect(perRun.filter((sent) => sent > 0)).toEqual([1, 1, 1, 1]);
   });
 
   it("sends to several receivers at once, a few at a time", async () => {
