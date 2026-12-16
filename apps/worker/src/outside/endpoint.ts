@@ -3,6 +3,8 @@ import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import type { Env } from "../env";
 import { VERSION } from "../version";
 import type { OutsideAccess } from "../workspace";
+import { answerEvents } from "../partner/events/endpoint";
+import { EVENTS_EXTENSION } from "../partner/events/types";
 import { registerTools } from "./tools";
 
 // Where an AI app connected to Ember asks it, over the Model Context Protocol, as the person who
@@ -22,6 +24,7 @@ const instructionsFor = (access: OutsideAccess) =>
 function serverFor(env: Env, access: OutsideAccess): McpServer {
   const server = new McpServer({ name: "ember", title: "Ember", version: VERSION }, { instructions: instructionsFor(access) });
   registerTools(server, env, access);
+  server.server.registerCapabilities({ extensions: { [EVENTS_EXTENSION]: {} } });
   return server;
 }
 
@@ -34,6 +37,8 @@ function serverFor(env: Env, access: OutsideAccess): McpServer {
  */
 export class OutsideAi extends DurableObject<Env> {
   async answer(request: Request, access: OutsideAccess): Promise<Response> {
+    const events = await answerEvents(this.env, request, access);
+    if (events) return events;
     // No streams stay open: each request is answered and done with, so an object lives no longer than its answer.
     const handler = createMcpHandler(() => serverFor(this.env, access), { maxSubscriptions: 0, keepAliveMs: 0, onerror: logged });
     const response = await handler.fetch(request);
