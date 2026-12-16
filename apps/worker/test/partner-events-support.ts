@@ -78,9 +78,15 @@ const headersOf = (token: string | null, version = "2025-06-18") => ({
 
 /** What /mcp answers the app's JSON-RPC `method`. */
 export async function rpc(token: string | null, method: string, params: Record<string, unknown> = {}, version?: string): Promise<Answered> {
-  const response = await api("/mcp", { method: "POST", headers: headersOf(token, version), body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
+  const modern = version !== undefined && version >= "2026";
+  const response = await api("/mcp", {
+    method: "POST",
+    headers: { ...headersOf(token, version), ...(modern && { "Mcp-Method": method }) },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+  });
   const text = await response.text();
   const sent = response.headers.get("Content-Type")?.includes("event-stream") ? (text.split("\n").find((line) => line.startsWith("data: "))?.slice(6) ?? "{}") : text;
+  if (process.env.EVENTS_DEBUG) console.log("RPC", response.status, text.slice(0, 400));
   const body = (text === "" ? {} : JSON.parse(sent)) as Pick<Answered, "result" | "error">;
   return { status: response.status, ...body };
 }
