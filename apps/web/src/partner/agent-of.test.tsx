@@ -16,7 +16,7 @@ import { AgentOfTag, agentOf } from "./agent-of";
 
 const person = (id: string, name: string, more: Partial<DirectoryUser> = {}): DirectoryUser => ({ id, name, bio: null, role: "member", status: "active", avatarUrl: `/users/${id}/avatar?v=1`, ...more });
 const ada = person("adalovelace00001", "Ada Lovelace");
-const robot = person("robotofada00002", "Ada's Agent", { role: "bot", agent: true, owner: { id: ada.id, name: ada.name } });
+const robot = person("robotofada000002", "Ada's Agent", { role: "member", agent: true, owner: { id: ada.id, name: ada.name } });
 const directory = new Map([ada, robot].map((one) => [one.id, one]));
 const withPeople = (node: React.ReactNode) => <PeopleContext value={directory}>{node}</PeopleContext>;
 

@@ -399,6 +399,15 @@ describe("Search filters", () => {
     expect(screen.getByText("No rooms match.")).toBeVisible();
   });
 
+  it("says whose agent a person completed by from: is, and nothing for a person (partner layer)", async () => {
+    serve();
+    const owned: DirectoryUser = { ...grace, id: "ownedagent000001", name: "Grace's Agent", agent: true, owner: { id: alan.id, name: "Alan Turing" } };
+    const { user } = showBox({ directory: new Map([grace, alan, owned].map((p) => [p.id, p])) });
+    await user.keyboard("from:");
+    expect(within(screen.getByRole("option", { name: /Grace's Agent/ })).getByRole("img", { name: "agent of Alan Turing" })).toBeInTheDocument();
+    expect(within(screen.getByRole("option", { name: "Grace Hopper" })).queryByRole("img", { name: /^agent of/ })).toBeNull();
+  });
+
   it("completes from: with you first, then the people whose names have what's typed", async () => {
     serve();
     const { user } = showBox();
