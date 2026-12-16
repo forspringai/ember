@@ -6362,7 +6362,7 @@ export class Workspace extends DurableObject<Env> {
     pushEndpoint: string | null,
     memberfulSite: string | null,
     origin?: string,
-  ): Promise<YourProfile | "email address taken" | "password needed" | SignInElsewhere | "name reserved" | NameRefusal | "username taken" | null> {
+  ): Promise<YourProfile | "email address taken" | "password needed" | SignInElsewhere | "name reserved" | NameRefusal | "username taken" | "username not for partners" | null> {
     let notifyAddresses: Array<string | null> | null = null;
     const result = await this.closingSockets(async () => {
       // Checked in line, unlike most changes: a password reset ahead of it ends their sessions, and a
@@ -6388,6 +6388,8 @@ export class Workspace extends DurableObject<Env> {
       if (await this.hasBlockedWord(...newTexts)) {
         return "blocked words";
       }
+      // A partner picks no username: asking whether one is taken would tell them whether anyone they can't see has it (docs/forspring-layer.md).
+      if (profile.username !== person.username && this.wall.isPartner(user.id)) return "username not for partners";
       if (profile.username !== person.username && profile.username !== null && (await this.usernameTaken(profile.username, user.id))) return "username taken";
       // Read again here, since a reset ahead of this in line, or another change, can have replaced the password checked.
       if (person.password && changesSignIn(person, changes.emailAddress, passwordDigest !== null) && (await this.store.signInOf(user.id))?.passwordDigest !== checked) {
