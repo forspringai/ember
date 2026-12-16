@@ -87,6 +87,16 @@ export interface PairView {
 export interface PairRequest {
   name: string;
   memberIds: UserId[];
+  /** The agents to put in it: only agents of the people in it, and only ones that may be in no other pair with a partner who shares no room with these. */
+  agentIds: UserId[];
+}
+
+/** An agent a pair could take, with whether it was picked for it. */
+export interface PairAgent {
+  id: UserId;
+  name: string;
+  owner: AccountOwner;
+  picked: boolean;
 }
 
 /** An agent that follows a thread of a People room, as the thread shows it. */
@@ -95,6 +105,8 @@ export interface ThreadFollow {
   owner: AccountOwner;
   /** Whether it still follows: false once it was stopped, or the thread went quiet. */
   following: boolean;
+  /** Whether anyone's messages wake it (the owner chose that), and not only its owner's. */
+  everyone: boolean;
   lastActivityAt: string;
 }
 
@@ -106,6 +118,8 @@ export function parsePairRequest(data: unknown): PairRequest | null {
   if (!isObject(data) || typeof data.name !== "string" || !Array.isArray(data.memberIds)) return null;
   const name = data.name.trim();
   const memberIds = data.memberIds.filter((id): id is string => typeof id === "string" && id !== "");
+  const agents = data.agentIds === undefined ? [] : data.agentIds;
+  if (!Array.isArray(agents) || agents.length > 90 || agents.some((id) => typeof id !== "string" || id === "")) return null;
   if (name === "" || name.length > MAX_PAIR_NAME_LENGTH || memberIds.length === 0 || memberIds.length !== data.memberIds.length || memberIds.length > 90) return null;
-  return { name, memberIds: [...new Set(memberIds)] };
+  return { name, memberIds: [...new Set(memberIds)], agentIds: [...new Set(agents as string[])] };
 }

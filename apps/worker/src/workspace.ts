@@ -1361,7 +1361,11 @@ export class Workspace extends DurableObject<Env> {
       isAdministrator: (userId) => this.store.isAdministrator(userId),
       changeMembers: (room, change) => this.pairChangeMembers(room, change),
       makeRoom: (room, creatorId, memberIds) => this.pairMakeRoom(room, creatorId, memberIds),
+      blockedWord: (text) => this.hasBlockedWord(text),
+      wakeAt: (time) => this.wakeAt(time),
     });
+    // The pairs' rooms are set right when the Workspace starts, as they are on its alarm, in case a sync stopped halfway.
+    void ctx.blockConcurrencyWhile(() => this.repairPairs(true));
     setEventPolicy(pairsPolicy);
     // The outbox can hold revocations with no alarm set for them: the Workspace can stop after saving a
     // change but before setting the alarm, and an alarm that keeps failing is given up. So it looks
@@ -4750,6 +4754,11 @@ export class Workspace extends DurableObject<Env> {
     this.tell(await this.store.createRoom(room, creatorId, memberIds, null, new Date().toISOString()), { type: "room.saved", room });
   }
 
+  /** Sets every pair's rooms right (`partner/pairs`): at the start, and from the alarm at most every ten minutes. A failure is logged. */
+  private repairPairs(force = false): Promise<void> {
+    return this.closingSockets(() => this.pairs.repair(force)).catch((error) => console.error("Could not repair the paired rooms", error instanceof Error ? error.name : ""));
+  }
+
   /** What the paired rooms answer the agent `access` stands for, an app the Worker has checked (`partner/pairs/tools.ts`). */
   async partnerAgentCall(access: OutsideReach, call: AgentCall): Promise<AgentAnswer> {
     return this.pairs.agentCall(access.userId, call);
@@ -6700,6 +6709,8 @@ export class Workspace extends DurableObject<Env> {
     const activeIds = events.some((event) => event.message?.notifies === "here") ? [...this.presence.active()] : [];
     const applied = await this.store.applyRoomEvents(roomId, events, viewerIds, pushing, guestSignIn(this.env), activeIds, this.notifyingIds());
     const { marks, active, pushes, notifications, webhooks, asks, threads } = applied;
+    // Before the events are kept: what a People room's message does to the threads agents follow, whether or not an app is connected.
+    await this.pairs.observe(roomId, events).catch((error) => console.error("Could not note a People room's messages", error instanceof Error ? error.name : ""));
     if (await this.eventsLayer.record(roomId, events).catch((error) => (console.error("Could not record events for apps", error), false))) await this.wakeAt(Date.now());
     for (const [userId, mark] of marks) this.tell([userId], mark === null ? { type: "room.read", roomId } : { type: "room.unread", roomId, ...mark });
     for (const { threadId, userIds } of threads.followed) this.tell(userIds, { type: "thread.follow", roomId, threadId, following: true });
@@ -7094,6 +7105,7 @@ export class Workspace extends DurableObject<Env> {
     await this.deletePictures(DELIVERIES_PER_RUN - revocations - purges - reindexes - joinLines);
     await this.checkMemberships();
     await this.checkSsoAccounts();
+    await this.repairPairs();
     const eventsDue = await this.eventsLayer.deliverDue().catch((error) => (console.error("Could not deliver events", error), null));
     if (eventsDue !== null) await this.wakeAt(eventsDue);
     await this.scheduleDelivery();

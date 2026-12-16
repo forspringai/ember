@@ -11,17 +11,31 @@ CREATE TABLE IF NOT EXISTS partner_pairs (
   created_at TEXT NOT NULL
 );
 
+-- Which of an owner's agents are in which pair: picked by the owner or an administrator, never automatic. An
+-- agent is in a pair's rooms only when picked here (and its owner is in the People room). The pair is named by
+-- its Agents room, as partner_pairs does.
+CREATE TABLE IF NOT EXISTS partner_pair_agents (
+  pair_id TEXT NOT NULL REFERENCES partner_pairs (agents_room_id) ON DELETE CASCADE,
+  agent_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  picked_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (pair_id, agent_id)
+);
+CREATE INDEX IF NOT EXISTS partner_pair_agents_by_agent ON partner_pair_agents (agent_id);
+
 -- The threads of a People room an agent follows: the agent's owner tagged it there, and from then on it is
 -- told of each message in the thread (message.mentioned with followed: true) until following is 0 (stopped
 -- by the owner, the agent, or a "stop following" message) or the thread has been quiet for a week
 -- (last_activity_at). thread_id is the id of the message the thread is under. A row stays after the
 -- following ends, so the agent can still post the result of what it was handed there (post_result).
 CREATE TABLE IF NOT EXISTS partner_agent_follows (
-  agent_id TEXT NOT NULL,
+  agent_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
   room_id TEXT NOT NULL REFERENCES rooms (id) ON DELETE CASCADE,
   thread_id TEXT NOT NULL,
-  owner_id TEXT NOT NULL,
+  owner_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
   following INTEGER NOT NULL DEFAULT 1,
+  -- 0: only its owner's messages in the thread wake the agent; 1: anyone's (a person's) do. Set by the owner.
+  everyone INTEGER NOT NULL DEFAULT 0,
   started_at TEXT NOT NULL,
   last_activity_at TEXT NOT NULL,
   stopped_by TEXT,

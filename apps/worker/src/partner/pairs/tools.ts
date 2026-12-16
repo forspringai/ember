@@ -16,11 +16,20 @@ const NOT_YOURS = "That isn't a thread your owner tagged you in. Its id is the `
 /** The path of message `messageId` in room `roomId`, as the web app opens it. */
 export const messageLink = (roomId: string, messageId: string) => `/rooms/${encodeURIComponent(roomId)}/@${encodeURIComponent(messageId)}`;
 
+/** The origin of `address`, or null when it is no URL. */
+function originOf(address: string): string | null {
+  try {
+    return new URL(address).origin;
+  } catch {
+    return null;
+  }
+}
+
 /** The id of the message a link to a thread in the Agents tab names, or what was given if it is an id. */
 function messageIdOf(given: string, agentsRoomId: string, origin: string | null): string | null {
   const trimmed = given.trim();
   // A link to another site is no link to the Agents tab.
-  if (/^https?:/i.test(trimmed) && origin !== null && new URL(trimmed).origin !== origin) return null;
+  if (/^https?:/i.test(trimmed) && origin !== null && originOf(trimmed) !== origin) return null;
   const found = trimmed.match(/\/rooms\/([^/?#]+)\/(?:[^/?#]+\/)*@([^/?#]+)/);
   if (found) {
     try {
@@ -49,7 +58,7 @@ async function postResult(env: Env, access: OutsideAccess, { thread, text, agent
   const target = await workspace(env).partnerAgentCall(access, { op: "result", threadId: thread, ...(roomId !== undefined && { roomId }) });
   if (!target.ok) throw new Refused(target.error);
   if (!("peopleRoomId" in target)) throw new Refused(NOT_YOURS);
-  const origin = access.resource === null ? null : new URL(access.resource).origin;
+  const origin = access.resource === null ? null : originOf(access.resource);
   const agentsMessage = messageIdOf(link, target.agentsRoomId, origin);
   if (!agentsMessage) throw new Refused("`agents_thread_link` has to be a link to a thread in this pair's Agents tab, or the id of the message it is under.");
   // The agent has to be in both rooms, and the thread has to be there.

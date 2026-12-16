@@ -183,7 +183,6 @@ export async function answer(context: LayerContext, user: User, call: PartnerCal
         ...(partner ? [] : [statement(GRANT_OPEN_ROOMS, id, now)]),
       ]);
       await wall.load();
-      await context.pairs.agentMade(owner.id);
       await context.publishPerson(id);
       const account = (await ownedAccounts(db, owner.id)).find((candidate) => candidate.id === id)!;
       return { ok: true, account };

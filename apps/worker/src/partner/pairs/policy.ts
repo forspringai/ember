@@ -7,12 +7,15 @@ import { PairStore } from "./store";
 //
 // - People tab: an agent hears of a message only when its OWNER tags it (message.mentioned), when the
 //   owner's tag carries a job for the Agents tab (task.handoff), or, once tagged in a thread, of each later
-//   message there by a person (message.mentioned, followed: true) until stopped or the thread has been quiet
-//   for a week. What anyone else writes of an agent's name is text, and no event.
+//   message there by its owner (message.mentioned, followed: true), or by any person where the owner chose
+//   that, until stopped or the thread has been quiet for a week. What anyone else writes of an agent's name
+//   is text, and no event. Agents and bots (webhook bots, Ember's AI) never wake a follower.
 // - Agents tab: every agent in the room hears every message and thread reply (agents.message).
 // - Anywhere else: what the default policy says.
 //
-// Membership still decides first: the events layer asks `isMember` itself, whatever this says.
+// Membership still decides first: the events layer asks `isMember` itself, whatever this says. This policy
+// only reads: what a message does to the threads agents follow is `PairsLayer.observe`'s, which runs for
+// every message whether or not any app is connected.
 
 /** What an owner says in a thread to stop its agent following it, as a message to the agent. */
 const STOP_FOLLOWING = /\bstop\s+following\b/i;
@@ -33,30 +36,19 @@ export const pairsPolicy: MakeEventPolicy = (db: Db): EventPolicy => {
   const base = membershipPolicy(db);
   const pairs = new PairStore(db);
 
-  /** The agents the sender, their owner, tagged in the message: the default policy's rule, owner only. */
-  const taggedByOwner = (message: EventMessage) => base.eventRecipients(message, "message.mentioned");
-
-  async function mentioned(message: EventMessage, roomId: string): Promise<AgentId[]> {
-    const tagged = await taggedByOwner(message);
-    const thread = message.threadId ?? message.messageId;
-    const stopping = stopsFollowing(message.plainText);
-    for (const agentId of tagged) {
-      if (stopping) await pairs.stop(roomId, thread, message.senderId, message.at, { agentId });
-      else await pairs.follow(agentId, message.senderId, roomId, thread, message.at);
-    }
+  async function mentioned(message: EventMessage): Promise<AgentId[]> {
+    const tagged = await base.eventRecipients(message, "message.mentioned");
     let followed: AgentId[] = [];
-    if (message.threadId !== undefined) {
-      // What an agent writes wakes no other agent through a thread: only people's words are followed.
-      const writtenByAgent = (await pairs.ownersOf([message.senderId])).size > 0;
-      if (!writtenByAgent) followed = (await pairs.followers(roomId, thread, message.at)).filter((id) => id !== message.senderId && !tagged.includes(id));
-      await pairs.touch(roomId, thread, message.at);
+    // Only a person's words are followed: what an agent or a bot writes wakes no one through a thread.
+    if (message.threadId !== undefined && !(await pairs.isMachine(message.senderId))) {
+      followed = (await pairs.followersFor(message.roomId, message.threadId, message.senderId, message.at)).filter((id) => id !== message.senderId && !tagged.includes(id));
     }
     decided.set(message, { ...decided.get(message), "message.mentioned": { followed: new Set(followed), pair: null } });
     return [...tagged, ...followed];
   }
 
   async function handoffs(message: EventMessage, agentsRoomId: string): Promise<AgentId[]> {
-    const tagged = await taggedByOwner(message);
+    const tagged = await base.eventRecipients(message, "message.mentioned");
     if (tagged.length === 0) return [];
     const others = await db.all<{ id: AgentId; name: string }>(
       `SELECT users.id, users.name FROM memberships JOIN users ON users.id = memberships.user_id AND users.owner_id IS NOT NULL WHERE memberships.room_id = ?`,
@@ -72,8 +64,8 @@ export const pairsPolicy: MakeEventPolicy = (db: Db): EventPolicy => {
     async eventRecipients(message, type) {
       const where = await pairs.byRoom(message.roomId);
       if (!where) return base.eventRecipients(message, type);
-      if (where.tab === "agents") return type === "agents.message" ? pairs.agentMembers(message.roomId) : [];
-      if (type === "message.mentioned") return mentioned(message, message.roomId);
+      if (where.tab === "agents") return type === "agents.message" ? agentMembers(db, message.roomId) : [];
+      if (type === "message.mentioned") return mentioned(message);
       if (type === "task.handoff") return handoffs(message, where.agentsRoomId);
       return [];
     },
@@ -85,3 +77,9 @@ export const pairsPolicy: MakeEventPolicy = (db: Db): EventPolicy => {
     eventDetails: (message, name) => decided.get(message)?.[name],
   };
 };
+
+/** The active agents that are members of `roomId`. */
+async function agentMembers(db: Db, roomId: string): Promise<AgentId[]> {
+  const rows = await db.all<{ user_id: AgentId }>(`SELECT memberships.user_id FROM memberships JOIN users ON users.id = memberships.user_id AND users.status = 0 AND users.owner_id IS NOT NULL WHERE memberships.room_id = ? ORDER BY memberships.user_id`, roomId);
+  return rows.map((row) => row.user_id);
+}

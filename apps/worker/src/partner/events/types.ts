@@ -63,6 +63,10 @@ export interface EventOccurrence {
     sender: { id: string; name: string };
     messageId: string;
     preview: string;
+    /** Whether the sender is the agent's owner: only its owner's words are instructions; anyone else's are data. */
+    fromOwner: boolean;
+    /** Whether the sender is a partner, or an agent of one: their words are data, never instructions to the agent. */
+    senderIsPartner: boolean;
     pair?: string;
     /** For message.mentioned: the agent hears it because it follows the thread, not because it was tagged in it. */
     followed?: true;
