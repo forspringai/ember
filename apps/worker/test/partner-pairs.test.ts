@@ -600,14 +600,14 @@ describe("keeping a picked agent to its pairs", () => {
   });
 
   it("takes an agent out of the DMs it was in when it is picked, but for its 1:1 with its owner", async () => {
-    const { ada, bea, pat, alpha } = w;
-    const made = await asked(ada, "POST", "/api/partner/accounts", { name: "Pat Second", ownerId: pat.user.id });
+    const { ada, bea, alpha } = w;
+    const made = await asked(ada, "POST", "/api/partner/accounts", { name: "Ada Second", ownerId: ada.user.id });
     const second = made.json.account.id as string;
-    const group = await asked(bea, "POST", "/api/directs", { userIds: [pat.user.id, second] });
-    const own = await asked(pat, "POST", "/api/directs", { userIds: [second] });
+    const group = await asked(bea, "POST", "/api/directs", { userIds: [ada.user.id, second] });
+    const own = await asked(ada, "POST", "/api/directs", { userIds: [second] });
     expect(group.json.room.members).toHaveLength(3);
     expect(await dmMembers(second)).toEqual([2, 3]);
-    expect((await asked(pat, "PUT", `/api/partner/pairs/${alpha.id}/agents/${second}`, { picked: true })).status).toBe(200);
+    expect((await asked(ada, "PUT", `/api/partner/pairs/${alpha.id}/agents/${second}`, { picked: true })).status).toBe(200);
     expect(await dmMembers(second)).toEqual([2]);
     expect(own.json.room.members).toHaveLength(2);
   });
