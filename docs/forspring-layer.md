@@ -66,7 +66,7 @@ when it starts.
 ## Hook table
 
 Every edit the layer makes to a file of Ember's. Keep each small, and keep this table in step: the
-tripwire test (`apps/worker/test/forspring-layer.test.ts`) has one test per row and fails naming the row.
+tripwire test (`apps/worker/test/forspring-layer.test.ts`) has one test per row and fails naming the row (the paired rooms' rows, `partner-pairs-layer.test.ts`; MCP Events', `partner-events-layer.test.ts`).
 
 | File | Where | What the hook does |
 |---|---|---|
@@ -114,7 +114,6 @@ tripwire test (`apps/worker/test/forspring-layer.test.ts`) has one test per row 
 | `apps/worker/test/storage.test.ts` | `MIGRATED_TABLES` | Lists the `partner_invitations` table, and MCP Events' `partner_event_*` tables, which the test checks each kind of object has |
 | `packages/protocol/package.json` | `exports` | `@ember/protocol/partner` |
 | `packages/protocol/src/index.ts` | `DirectoryUser` | Optional `owner` |
-
 | `apps/worker/src/migrations.ts` | `MIGRATIONS`, and its import | Paired rooms: lists migration 0502 |
 | `apps/worker/src/workspace.ts` | import, field `pairs`, constructor | Paired rooms: makes the `PairsLayer`, and supplies its event policy with `setEventPolicy(pairsPolicy)` |
 | | `partnerCall` | Runs under `closingSockets` (it was `oneAtATime`), since a pair changes who is in rooms; gives the layer its `pairs` |
