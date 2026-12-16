@@ -64,17 +64,28 @@ describe("useWithoutAgentsTabs", () => {
 });
 
 describe("FollowingAgents", () => {
-  const follows = { follows: [{ agent: { id: "a", name: "Pat Agent" }, owner: { id: "o", name: "Pat" }, following: true, lastActivityAt: "2026-12-16T10:00:00.000Z" }] };
+  const follows = { follows: [{ agent: { id: "a", name: "Pat Agent" }, owner: { id: "o", name: "Pat" }, following: true, everyone: false, lastActivityAt: "2026-12-16T10:00:00.000Z" }] };
 
   it("says which agent follows the thread, and stops them with the button", async () => {
     const fetched = serve({ "GET /api/partner/pairs": { pairs: [pair] }, "GET /api/partner/follows/people-1/t1": follows, "DELETE /api/partner/follows/people-1/t1": { stopped: 1 } });
     await act(() => reloadPairs());
     render(<FollowingAgents roomId="people-1" threadId="t1" />);
-    expect(await screen.findByText("Pat Agent follows this thread")).toBeInTheDocument();
+    expect(await screen.findByText(/Pat Agent follows this thread, waking for its owner/)).toBeInTheDocument();
     fetched.mockImplementation(async (path: string, init?: RequestInit) => Response.json(init?.method === "DELETE" ? { stopped: 1 } : { follows: [{ ...follows.follows[0], following: false }] }));
     await userEvent.click(screen.getByRole("button", { name: "Stop following" }));
-    await waitFor(() => expect(screen.queryByText("Pat Agent follows this thread")).toBeNull());
+    await waitFor(() => expect(screen.queryByText(/Pat Agent follows this thread/)).toBeNull());
     expect(fetched).toHaveBeenCalledWith("/api/partner/follows/people-1/t1", expect.objectContaining({ method: "DELETE" }));
+  });
+
+  it("lets the owner wake the agent for everyone's messages, and back to the owner's only", async () => {
+    const fetched = serve({ "GET /api/partner/pairs": { pairs: [pair] }, "GET /api/partner/follows/people-1/t1": follows });
+    await act(() => reloadPairs());
+    render(<FollowingAgents roomId="people-1" threadId="t1" />);
+    await screen.findByText(/waking for its owner's messages only/);
+    fetched.mockImplementation(async (path: string, init?: RequestInit) => Response.json(init?.method === "PUT" ? { updated: 1 } : { follows: [{ ...follows.follows[0], everyone: true }] }));
+    await userEvent.click(screen.getByRole("button", { name: "Wake for everyone" }));
+    expect(await screen.findByText(/waking for everyone's messages/)).toBeInTheDocument();
+    expect(fetched).toHaveBeenCalledWith("/api/partner/follows/people-1/t1", expect.objectContaining({ method: "PUT", body: JSON.stringify({ everyone: true }) }));
   });
 
   it("shows nothing for a room that is no People tab, or a thread nobody follows", async () => {

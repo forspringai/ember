@@ -3,7 +3,7 @@ import type { PairView, ThreadFollow } from "@ember/protocol/partner";
 import { PageLink } from "@/components/page-link";
 import { roomPath } from "@/hooks/use-route";
 import { cn } from "@/lib/utils";
-import { pairs as fetchPairs, stopFollowing, threadFollows } from "./api";
+import { pairs as fetchPairs, setFollowEveryone, stopFollowing, threadFollows } from "./api";
 
 // Paired rooms in the web app (docs/forspring-layer.md): the People | Agents tabs in a room's header, the
 // Agents tab kept out of the sidebar (it is a tab, not a room to find), and who follows a thread, with the
@@ -90,9 +90,24 @@ export function FollowingAgents({ roomId, threadId }: { roomId: string; threadId
       setProblem(error instanceof Error ? error.message : "That didn't work");
     }
   };
+  const everyone = active.every((follow) => follow.everyone);
+  const setMode = async () => {
+    setProblem(null);
+    try {
+      await setFollowEveryone(roomId, threadId, !everyone);
+      setFollows(await threadFollows(roomId, threadId));
+    } catch (error) {
+      setProblem(error instanceof Error ? error.message : "That didn't work");
+    }
+  };
   return (
     <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b bg-surface px-5 py-2 text-sm max-md:px-3">
-      <span className="min-w-0 text-muted-foreground">{active.map(({ agent }) => agent.name).join(", ")} follows this thread</span>
+      <span className="min-w-0 text-muted-foreground">
+        {active.map(({ agent }) => agent.name).join(", ")} follows this thread, waking for {everyone ? "everyone's messages" : "its owner's messages only"}
+      </span>
+      <button type="button" onClick={() => void setMode()} className="min-h-8 cursor-pointer rounded-[9px] border bg-background px-2.5 font-medium touch:min-h-11">
+        {everyone ? "Owner only" : "Wake for everyone"}
+      </button>
       <button type="button" onClick={() => void stop()} className="min-h-8 cursor-pointer rounded-[9px] border bg-background px-2.5 font-medium touch:min-h-11">
         Stop following
       </button>

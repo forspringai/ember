@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import type { PairView, PartnerPerson } from "@ember/protocol/partner";
+import type { OwnedAccount, PairAgent, PairView, PartnerPerson } from "@ember/protocol/partner";
 import { FIELD_INPUT, Field } from "@/components/field";
 import { cn } from "@/lib/utils";
-import { createPair, pairs as fetchPairs, partnerPeople, unlinkPair } from "./api";
+import { createPair, ownedAccounts, pairAgents, pairs as fetchPairs, partnerPeople, pickAgent, unlinkPair } from "./api";
 import { reloadPairs } from "./pairs";
 
 // Pairs of rooms, for administrators (docs/forspring-layer.md): make a People room with its Agents tab
@@ -16,14 +16,17 @@ export function PairsCard({ opened }: { opened: boolean }) {
   const [people, setPeople] = useState<PartnerPerson[]>([]);
   const [name, setName] = useState("");
   const [chosen, setChosen] = useState<Set<string>>(new Set());
+  const [accounts, setAccounts] = useState<OwnedAccount[]>([]);
+  const [chosenAgents, setChosenAgents] = useState<Set<string>>(new Set());
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
     try {
-      const [listed, everyone] = await Promise.all([fetchPairs(), partnerPeople()]);
+      const [listed, everyone, owned] = await Promise.all([fetchPairs(), partnerPeople(), ownedAccounts()]);
       setPairs(listed);
       setPeople(everyone);
+      setAccounts(owned);
     } catch (error) {
       setProblem(error instanceof Error ? error.message : "Couldn't load pairs");
     }
@@ -49,11 +52,21 @@ export function PairsCard({ opened }: { opened: boolean }) {
     event.preventDefault();
     if (name.trim() === "" || chosen.size === 0) return;
     void attempt(async () => {
-      await createPair(name.trim(), [...chosen]);
+      // Only the agents of the people chosen are put in, and only those picked.
+      const agentIds = accounts.filter((account) => chosen.has(account.owner.id) && chosenAgents.has(account.id)).map(({ id }) => id);
+      await createPair(name.trim(), [...chosen], agentIds);
       setName("");
       setChosen(new Set());
+      setChosenAgents(new Set());
     });
   };
+
+  const toggleAgent = (id: string) =>
+    setChosenAgents((now) => {
+      const next = new Set(now);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
 
   const toggle = (id: string) =>
     setChosen((now) => {
@@ -77,11 +90,14 @@ export function PairsCard({ opened }: { opened: boolean }) {
       )}
       <ul className="flex flex-col gap-1.5">
         {pairs.map((pair) => (
-          <li key={pair.id} className="flex items-center gap-2">
-            <span className="min-w-0 flex-1 truncate">{pair.name}</span>
-            <button type="button" disabled={busy} onClick={() => void attempt(() => unlinkPair(pair.id))} className={BUTTON}>
-              Unlink {pair.name}
-            </button>
+          <li key={pair.id} className="flex flex-col gap-1">
+            <div className="flex items-center gap-2">
+              <span className="min-w-0 flex-1 truncate">{pair.name}</span>
+              <button type="button" disabled={busy} onClick={() => void attempt(() => unlinkPair(pair.id))} className={BUTTON}>
+                Unlink {pair.name}
+              </button>
+            </div>
+            <PairAgents pair={pair} onProblem={setProblem} />
           </li>
         ))}
       </ul>
@@ -99,10 +115,59 @@ export function PairsCard({ opened }: { opened: boolean }) {
             </label>
           ))}
         </fieldset>
+        <fieldset className="flex flex-col gap-1">
+          <legend className="text-sm font-medium">Agents to put in it</legend>
+          {accounts
+            .filter((account) => chosen.has(account.owner.id))
+            .map((account) => (
+              <label key={account.id} className="flex min-h-8 items-center gap-2 touch:min-h-11">
+                <input type="checkbox" checked={chosenAgents.has(account.id)} onChange={() => toggleAgent(account.id)} />
+                {account.name}
+                <span className="text-xs text-muted-foreground">{account.owner.name}'s</span>
+              </label>
+            ))}
+        </fieldset>
         <button type="submit" disabled={busy || name.trim() === "" || chosen.size === 0} className={BUTTON}>
           Make the pair
         </button>
       </form>
     </section>
+  );
+}
+
+/** The agents a pair could take, each picked or not: an agent is in a pair's rooms only when picked here. */
+function PairAgents({ pair, onProblem }: { pair: PairView; onProblem: (problem: string | null) => void }) {
+  const [agents, setAgents] = useState<PairAgent[]>([]);
+  useEffect(() => {
+    let current = true;
+    pairAgents(pair.id)
+      .then((list) => current && setAgents(list))
+      .catch(() => current && setAgents([]));
+    return () => {
+      current = false;
+    };
+  }, [pair.id]);
+  const pick = async (agent: PairAgent) => {
+    onProblem(null);
+    try {
+      await pickAgent(pair.id, agent.id, !agent.picked);
+      setAgents(await pairAgents(pair.id));
+    } catch (error) {
+      onProblem(error instanceof Error ? error.message : "That didn't work");
+    }
+  };
+  if (agents.length === 0) return null;
+  return (
+    <ul className="ms-3 flex flex-col gap-0.5">
+      {agents.map((agent) => (
+        <li key={agent.id}>
+          <label className="flex min-h-8 items-center gap-2 touch:min-h-11">
+            <input type="checkbox" checked={agent.picked} onChange={() => void pick(agent)} />
+            {agent.name}
+            <span className="text-xs text-muted-foreground">{agent.owner.name}'s, in {pair.name}</span>
+          </label>
+        </li>
+      ))}
+    </ul>
   );
 }
