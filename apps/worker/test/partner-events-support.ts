@@ -49,7 +49,7 @@ export async function connectApp(session: Session, scope = "read private"): Prom
   const registered = await api("/oauth/register", { method: "POST", headers: { "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.9" }, body: JSON.stringify({ client_name: "Claude", redirect_uris: [BACK] }) });
   const clientId = ((await registered.json()) as { client_id: string }).client_id;
   const ask = { responseType: "code", clientId, redirectUri: BACK, state: "s", codeChallenge: challenge, codeChallengeMethod: "S256", scope, resource: MCP };
-  const answered = await api("/api/outside/answers", { method: "POST", headers: { Cookie: session.cookie }, body: JSON.stringify({ ask, allow: true }) });
+  const answered = await api("/api/outside/answers", { method: "POST", headers: { Cookie: session.cookie }, body: JSON.stringify({ ask, allow: true, with: scope.split(" ").includes("private") ? ["private"] : [] }) });
   expect(answered.status, await answered.clone().text()).toBe(200);
   const code = new URL(((await answered.json()) as { redirectTo: string }).redirectTo).searchParams.get("code")!;
   const exchanged = await api("/oauth/token", {
