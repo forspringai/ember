@@ -49,7 +49,8 @@ export function peopleMatching(people: Iterable<DirectoryUser>, me: Me, name: st
   const sought = foldedCase(name);
   const matches = (person: DirectoryUser) => foldedCase(person.name).includes(sought) || person.username?.startsWith(sought);
   return [...people]
-    .filter((person) => person.status === "active" && person.id !== me.id && canAsk(person, me) && matches(person))
+    // An account that belongs to a person is offered only to its owner: nobody else may DM it (partner layer, docs/forspring-layer.md).
+    .filter((person) => person.status === "active" && person.id !== me.id && canAsk(person, me) && (person.owner === undefined || person.owner.id === me.id) && matches(person))
     .map((person) => ({ person, key: foldedCase(person.name) }))
     .sort((a, b) => (a.key !== b.key ? (a.key < b.key ? -1 : 1) : a.person.id < b.person.id ? -1 : 1))
     .map(({ person }) => person);

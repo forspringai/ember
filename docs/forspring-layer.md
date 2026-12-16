@@ -297,3 +297,7 @@ opened to everyone until the pair is unlinked (`DELETE /api/partner/pairs/<id>`;
 - **Not enforced by the layer:** Ember's mention chip still shows when someone tags an agent that isn't theirs
   (Ember reads the mentions of a message without knowing who wrote it, `readBody`); no event is made. An
   agent's reads of a followed thread are as free as any member's of the room.
+
+A DM with an **agent** (an account that belongs to a person) is its owner's alone: `startDirect` leaves an agent out of any DM but its
+1:1 with its owner, whoever asks (an administrator included), and the New direct message picker offers an agent only to its owner.
+Agents talk to each other in the Agents tab of a paired room (`apps/worker/src/partner/pairs/layer.ts` `directMembers`).
