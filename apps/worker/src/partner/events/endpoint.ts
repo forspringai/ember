@@ -1,6 +1,6 @@
 import type { Env } from "../../env";
 import { workspace, type OutsideAccess } from "../../workspace";
-import { EVENTS_EXTENSION, ERROR_CODES, type EventsAnswer } from "./types";
+import { ERROR_CODES, type EventsAnswer } from "./types";
 
 // MCP Events over the HTTP endpoint Ember's MCP server answers at: the JSON-RPC request is read here, the
 // Workspace (which keeps the log) answers it, and events/stream is a server-sent stream that waits on the
@@ -50,9 +50,9 @@ export async function answerEvents(env: Env, request: Request, access: OutsideAc
   const events = workspace(env);
   if (asked.method !== "events/stream") {
     if (asked.method.startsWith("events/stream/")) return json(rpc(asked.id, { error: { code: ERROR_CODES.MethodNotFound, message: "Method not found" } }));
-    return json(rpc(asked.id, await events.partnerEvents(principal, asked.method, asked.params)));
+    return json(rpc(asked.id, (await events.partnerEvents(principal, asked.method, asked.params)) as EventsAnswer));
   }
-  const opened = await events.partnerEvents(principal, "events/stream/open", asked.params);
+  const opened = (await events.partnerEvents(principal, "events/stream/open", asked.params)) as EventsAnswer;
   if ("error" in opened) return json(rpc(asked.id, opened));
   return stream(env, asked, principal, opened.result as { name: string; pair: string | null; cursor: string; truncated: boolean });
 }
@@ -79,7 +79,7 @@ function stream(env: Env, asked: RpcRequest, principal: { userId: string; connec
         note("notifications/events/active", { cursor, truncated: opened.truncated, heartbeatMs });
         while (!stopped && Date.now() < until) {
           const wait = Math.max(Math.min(WAIT_SLICE_MS, heartbeatMs - (Date.now() - silentSince)), 50);
-          const next = await workspace(env).partnerEvents(principal, "events/stream/next", { name: opened.name, arguments: opened.pair === null ? {} : { pair: opened.pair }, cursor, waitMs: wait });
+          const next = (await workspace(env).partnerEvents(principal, "events/stream/next", { name: opened.name, arguments: opened.pair === null ? {} : { pair: opened.pair }, cursor, waitMs: wait })) as EventsAnswer;
           if ("error" in next) return end(next.error);
           const { events, cursor: after } = next.result as { events: unknown[]; cursor: string };
           for (const event of events) note("notifications/events/event", event as Record<string, unknown>);
@@ -100,10 +100,4 @@ function stream(env: Env, asked: RpcRequest, principal: { userId: string; connec
     },
   });
   return new Response(body, { headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-store" } });
-}
-
-/** The capabilities with the extension added, for a server that advertises it itself. */
-export function advertiseEvents(capabilities: Record<string, unknown>): Record<string, unknown> {
-  const extensions = (capabilities.extensions ?? {}) as Record<string, unknown>;
-  return { ...capabilities, extensions: { ...extensions, [EVENTS_EXTENSION]: {} } };
 }
