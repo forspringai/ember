@@ -243,10 +243,11 @@ describe("following a thread", () => {
     const cursor = await startAt(patAgent.app, "message.mentioned");
     const root = await write(bea, alpha.peopleRoomId, "a question for the thread");
     const tag = await write(pat, alpha.peopleRoomId, `${mention(patAgent.agent.user)} can you look at this?`, root.id);
-    const later = await write(pat, alpha.peopleRoomId, "more detail from the owner, no tag", root.id);
     await vi.waitFor(async () => expect(await workspaceSql("SELECT count(*) AS n FROM partner_agent_follows")).toEqual([{ n: 1 }]));
-    // By default only the owner's messages wake a followed agent: Bea's and Ada's don't.
+    // By default only the owner's messages wake a followed agent: Bea's doesn't, whatever order they come in.
     await write(bea, alpha.peopleRoomId, "from someone else, no tag", root.id);
+    const later = await write(pat, alpha.peopleRoomId, "more detail from the owner, no tag", root.id);
+    await eventsAfter(patAgent.app, "message.mentioned", cursor, 2);
     expect((await asked(bea, "PUT", `/api/partner/follows/${alpha.peopleRoomId}/${root.id}`, { everyone: true })).json).toEqual({ updated: 0 });
     expect((await asked(pat, "PUT", `/api/partner/follows/${alpha.peopleRoomId}/${root.id}`, { everyone: true })).json).toEqual({ updated: 1 });
     const more = await write(ada, alpha.peopleRoomId, "and from Ada once everyone is wanted, no tag", root.id);
