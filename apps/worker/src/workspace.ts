@@ -182,6 +182,8 @@ import {
 } from "./memberful-api";
 import { discover, refreshTokens } from "./oidc";
 import { Presence } from "./presence";
+import { answer as answerPartnerCall, invitedAsPartner, mayConnectAs, ownersOf, spendPartnerInvitation, type PartnerAnswer, type PartnerCall } from "./partner/layer";
+import { Wall } from "./partner/wall";
 import { sendPushes } from "./push/delivery";
 import { webPush } from "./push/keys";
 import { reportPayload } from "./push/payload";
@@ -1300,6 +1302,8 @@ export class Workspace extends DurableObject<Env> {
   private lastChange: Promise<unknown> = Promise.resolve();
   /** Who's active, as the workspace sockets' tabs say, which the tabs that listen hear of. */
   private readonly presence: Presence;
+  /** The partner wall: who is kept to the rooms they are in, and the lists and frames that must not reach them (docs/forspring-layer.md). */
+  private readonly wall: Wall;
   /** Ember AI's models being asked through their providers' endpoints, while they are (see `moveToProviderEndpoints`). */
   private movingToProviderEndpoints: Promise<void> | null = null;
   /** Counts the times Ember AI is set up, changed or turned off, so a move onto the providers' endpoints that overlapped one isn't kept. */
@@ -1333,8 +1337,10 @@ export class Workspace extends DurableObject<Env> {
     // As in rooms, the runtime answers the app's heartbeats without waking the Workspace.
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('{"type":"ping"}', '{"type":"pong"}'));
     this.db = openDb(env, ctx.storage, "workspace");
-    this.presence = new Presence(ctx);
-    this.store = new WorkspaceStore(this.db);
+    this.wall = new Wall(this.db);
+    this.presence = new Presence(ctx, this.wall);
+    this.store = new WorkspaceStore(this.db, this.wall);
+    void ctx.blockConcurrencyWhile(() => this.wall.load());
     this.outside = new OutsideStore(this.db);
     this.reports = new ReportStore(this.db);
     // The outbox can hold revocations with no alarm set for them: the Workspace can stop after saving a
@@ -1406,6 +1412,9 @@ export class Workspace extends DurableObject<Env> {
 
   /** Sends `frame` on every workspace socket, written out once for them all. */
   private broadcast(frame: WorkspaceServerFrame): void {
+    // A frame about one person doesn't reach the partners who share no room with them (partner layer).
+    const hidden = this.wall.hiddenFromFrame(frame);
+    if (hidden) return void hidden.then((userIds) => this.tellAllBut(userIds, frame));
     const data = JSON.stringify(frame);
     for (const socket of this.ctx.getWebSockets()) {
       try {
@@ -1936,14 +1945,16 @@ export class Workspace extends DurableObject<Env> {
    * it: the app is sent back with the code whose digest it holds, good for a few minutes. "full" when
    * they have as many connections as one may, or why they can't, as `outsidePerson` answers.
    */
-  async connectOutside(credentials: Credentials, begun: Omit<NewOutsideConnection, "id" | "userId" | "codeExpiresAt">): Promise<true | "full" | "off" | "forbidden" | null> {
+  async connectOutside(credentials: Credentials, begun: Omit<NewOutsideConnection, "id" | "userId" | "codeExpiresAt">, asAccount?: UserId): Promise<true | "full" | "off" | "forbidden" | null> {
     // One at a time with the switch, which other requests run beside on D1: a connection that began
     // after turning outside AI off had ended them all would be there when it's turned on again.
     return this.oneAtATime(async () => {
       const person = await this.outsidePerson(credentials);
       if (!person || typeof person === "string") return person;
+      // An app can connect as an account that belongs to them, which sees what they see (partner layer).
+      if (asAccount !== undefined && !(await mayConnectAs({ db: this.db, isAdministrator: (id) => this.store.isAdministrator(id) }, person.user.id, asAccount))) return "forbidden";
       const now = Date.now();
-      const connection = { ...begun, id: sortableId(), userId: person.user.id, codeExpiresAt: new Date(now + CODE_TTL_MS).toISOString() };
+      const connection = { ...begun, id: sortableId(), userId: asAccount ?? person.user.id, codeExpiresAt: new Date(now + CODE_TTL_MS).toISOString() };
       return (await this.outside.begin(connection, new Date(now).toISOString(), MAX_OUTSIDE_CONNECTIONS)) || "full";
     });
   }
@@ -3121,9 +3132,11 @@ export class Workspace extends DurableObject<Env> {
     if (await this.hasBlockedWord(person.name)) return "blocked words";
     const session: StoredSession = { id: sortableId(), user: { id: sortableId(), name: person.name }, administrator: false, guest: false, lastActiveAt: Date.now(), theme: null };
     const now = new Date(session.lastActiveAt).toISOString();
+    // Someone invited as a partner is in no room, and welcomed by no one (partner layer).
+    const partner = await invitedAsPartner(this.db, person.emailAddress);
     let welcomed: DirectRoom[];
     try {
-      welcomed = await this.store.createMember({ ...person, id: session.user.id }, await this.welcomes(), session.id, tokenDigest, client, now, await this.joinLinesEverywhere());
+      welcomed = await this.store.createMember({ ...person, id: session.user.id, ...(partner && { partner }) }, partner ? [] : await this.welcomes(), session.id, tokenDigest, client, now, await this.joinLinesEverywhere());
     } catch (error) {
       if (await this.store.hasEmailAddress(person.emailAddress)) return null;
       throw error;
@@ -3131,9 +3144,10 @@ export class Workspace extends DurableObject<Env> {
     // For the join lines it queued.
     await this.wakeAt(session.lastActiveAt);
     this.sessions.remember(tokenDigest, session);
+    if (partner) await Promise.all([spendPartnerInvitation(this.db, person.emailAddress), this.wall.load()]);
     await this.publishPerson(session.user.id);
     this.tellWelcomed(session.user.id, welcomed);
-    await this.welcomeInFirstRoom(session.user);
+    if (!partner) await this.welcomeInFirstRoom(session.user);
     return meOf(session);
   }
 
@@ -4614,7 +4628,7 @@ export class Workspace extends DurableObject<Env> {
   /** Whether somebody has id `userId` whom `askerId` is told of: anyone but an AI agent only administrators' direct messages reach, unless they're one. */
   private async isListedTo(userId: UserId, askerId: UserId): Promise<boolean> {
     const [entry] = await this.store.directoryEntries([userId]);
-    return entry !== undefined && (entry.keptFor !== "admin-dms" || (await this.store.isAdministrator(askerId)));
+    return entry !== undefined && (entry.keptFor !== "admin-dms" || (await this.store.isAdministrator(askerId))) && (await this.wall.sees(askerId, userId));
   }
 
   /** Sends `frame` on the workspace sockets of each of `userIds`, every tab of theirs, and nobody else's. */
@@ -4670,6 +4684,33 @@ export class Workspace extends DurableObject<Env> {
     }
   }
 
+  /** What the partner layer answers `call` from the person `credentials` signs in, or null without a valid session (`partner/layer.ts`). */
+  async partnerCall(credentials: Credentials, call: PartnerCall): Promise<PartnerAnswer | null> {
+    const user = await this.authenticate(credentials);
+    if (!user) return null;
+    return this.oneAtATime(() =>
+      answerPartnerCall(
+        {
+          db: this.db,
+          wall: this.wall,
+          isAdministrator: (userId) => this.store.isAdministrator(userId),
+          publishPerson: (userId) => this.publishPerson(userId),
+          nameRefused: async (name) => (await this.takesAgentsName(null, name)) || (await this.hasBlockedWord(name)),
+        },
+        user,
+        call,
+      ),
+    );
+  }
+
+  /** `people`, each account that belongs to a person with the person it belongs to, as the people directory lists them. */
+  private async withOwners<T extends { id: UserId }>(people: T[]): Promise<Array<T & { owner?: { id: UserId; name: string } }>> {
+    const owned = this.wall.ownedAmong(people.map(({ id }) => id));
+    if (owned.length === 0) return people;
+    const owners = await ownersOf(this.db, owned);
+    return people.map((person) => (owners.has(person.id) ? { ...person, owner: owners.get(person.id)! } : person));
+  }
+
   /** Whether the person `credentials` signs in is an administrator now, or null without a valid session. */
   async canAdminister(credentials: Credentials): Promise<boolean | null> {
     const user = await this.authenticate(credentials);
@@ -4686,6 +4727,7 @@ export class Workspace extends DurableObject<Env> {
   }
 
   private async mayCreateRoomsAs(userId: UserId): Promise<boolean> {
+    if (this.wall.isPartner(userId)) return false;
     const account = await this.joinableAccount();
     return !account?.restrictRoomCreation || this.store.isAdministrator(userId);
   }
@@ -4725,7 +4767,7 @@ export class Workspace extends DurableObject<Env> {
   async startDirect(credentials: Credentials, userIds: UserId[]): Promise<{ room: DirectRoom; started: boolean } | { refusedBy: string } | null> {
     const user = await this.authenticate(credentials);
     if (!user) return null;
-    const people = userIds.length > 0 ? await this.store.directPeople(userIds, user.id) : [];
+    const people = userIds.length > 0 ? await this.wall.directMembers(user.id, await this.store.directPeople(userIds, user.id)) : [];
     const memberIds = [user.id, ...people.map((person) => person.id)];
     const direct = await this.store.startDirect(sortableId(), user.id, memberIds, new Date().toISOString());
     if ("room" in direct && direct.started) this.tell(direct.room.members.map((member) => member.id), { type: "room.saved", room: direct.room });
@@ -4784,7 +4826,7 @@ export class Workspace extends DurableObject<Env> {
    */
   async directory(credentials: Credentials): Promise<DirectoryEntry[] | null> {
     const user = await this.authenticate(credentials);
-    return user && this.store.directory(user.id);
+    return user && this.withOwners(await this.store.directory(user.id));
   }
 
   /**
@@ -4797,13 +4839,14 @@ export class Workspace extends DurableObject<Env> {
     const session = await this.session(credentials);
     if (!session) return null;
     const [person, administrator] = await Promise.all([this.store.personWithProfile(userId), this.store.isAdministrator(session.user.id)]);
-    if (!person || (person.keptFor === "admin-dms" && !administrator)) return "not found";
+    if (!person || (person.keptFor === "admin-dms" && !administrator) || !(await this.wall.sees(session.user.id, userId))) return "not found";
     const agent = person.agent ? await this.store.agentProfile(userId) : null;
+    const [shown] = await this.withOwners([person]);
     if (administrator) {
       const transferable = person.status === "active" && person.role !== "bot";
-      return { person, transfer: transferable ? { userId: person.id, sessionId: session.id, shownAt: Date.now() } : null, agent };
+      return { person: shown!, transfer: transferable ? { userId: person.id, sessionId: session.id, shownAt: Date.now() } : null, agent };
     }
-    const { emailAddress, ...listed } = person;
+    const { emailAddress, ...listed } = shown!;
     return { person: listed, transfer: null, agent };
   }
 
@@ -4816,7 +4859,7 @@ export class Workspace extends DurableObject<Env> {
     const user = await this.authenticate(credentials);
     if (!user) return null;
     const owner = await this.store.avatarOwner(userId);
-    if (!owner || (owner.keptFor === "admin-dms" && !(await this.store.isAdministrator(user.id)))) return "not found";
+    if (!owner || (owner.keptFor === "admin-dms" && !(await this.store.isAdministrator(user.id))) || !(await this.wall.sees(user.id, userId))) return "not found";
     return owner;
   }
 
@@ -4850,6 +4893,8 @@ export class Workspace extends DurableObject<Env> {
       if (role === null) return this.directoryUser(person);
       if (userId === user.id) return "own role";
       if (person.role === "bot") return "bot";
+      // A partner is never an administrator, who sees everyone (partner layer).
+      if (role === "administrator" && this.wall.isPartner(userId)) return "forbidden";
       // Only what differs is written.
       if (role === person.role) return this.directoryUser(person);
 

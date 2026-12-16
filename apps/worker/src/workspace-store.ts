@@ -83,6 +83,8 @@ import { ALL_HANG_SOUNDS, DEFAULT_HANG_VIDEO, isHangVideoQuality, PAST_HANGS_LIS
 import { DEFAULT_GROUPS_CLAIM, DEFAULT_SSO_NAME } from "@ember/protocol/sso";
 import { SPECIAL_MENTIONS, type SpecialMention } from "@ember/richtext";
 import { statement, type Db, type Statement } from "./db";
+import { markJoinedPartner } from "./partner/layer";
+import { Wall } from "./partner/wall";
 import type { StoredPicture } from "./files/pictures";
 import { INVITATION_TTL_SECONDS, invitationPayload, messagePayload, type PushPayload } from "./push/payload";
 import { ADDRESS_TAG_PREFIX, EVERYONE, OPEN_ROOMS_ONLY, SESSION_TAG_PREFIX, taggedAddress, type Revocation } from "./revocations";
@@ -341,6 +343,8 @@ export interface NewPerson {
   invitedBy?: UserId;
   /** Whether they joined with a link Ember emailed to their address, which proves it's theirs. */
   emailVerified?: boolean;
+  /** Whether they joined as a partner, who is in no room until they're put in one (partner layer). */
+  partner?: boolean;
 }
 
 /** A session and the person it signs in. */
@@ -4643,7 +4647,10 @@ const MAX_PENDING_APP_SIGN_INS = 20;
 const MAX_PENDING_OWN_APP_SIGN_INS = 100;
 
 export class WorkspaceStore {
-  constructor(private readonly db: Db) {}
+  constructor(
+    private readonly db: Db,
+    private readonly wall: Wall = new Wall(db),
+  ) {}
 
   /** The workspace's account, or null until first run creates it. */
   async account(): Promise<JoinableAccount | null> {
@@ -4884,7 +4891,7 @@ export class WorkspaceStore {
       ),
       ...keeping(person.avatar),
       statement(INSERT_SESSION, sessionId, person.id, tokenDigest, client.ip, client.userAgent, now, now, now),
-      statement(GRANT_OPEN_ROOMS_TO_USER, person.id, now, now),
+      person.partner ? markJoinedPartner(person.id) : statement(GRANT_OPEN_ROOMS_TO_USER, person.id, now, now),
       queueingJoinLinesOf(person.id, now, joinLinesEverywhere),
       statement(SPEND_EMAIL_LINKS, person.emailAddress),
       ...welcoming(person.id, welcomes, now),
@@ -4947,7 +4954,8 @@ export class WorkspaceStore {
 
   /** Everyone already here whom a DM is to welcome someone who joins to (`WELCOMERS`). */
   async welcomers(): Promise<User[]> {
-    return this.db.all<User>(WELCOMERS);
+    // A partner welcomes no one, which would show them to the newcomer (partner layer).
+    return (await this.db.all<User>(WELCOMERS)).filter(({ id }) => !this.wall.isPartner(id));
   }
 
   /** The room @ember welcomes the people who join in (`WELCOME_ROOM`), or null while there's none. */
@@ -6632,7 +6640,7 @@ export class WorkspaceStore {
     const settings = storedSettings(room.settings);
     const mayUse = (restricted: boolean) => !restricted || room.administrator === 1;
     return SPECIAL_MENTIONS.filter((mention) =>
-      mention === "everyone" ? room.everyone === 1 && mayUse(restrictsEveryoneMention(settings)) : mayUse(restrictsChannelMentions(settings)),
+      mention === "everyone" ? room.everyone === 1 && mayUse(restrictsEveryoneMention(settings)) && !this.wall.isPartner(userId) : mayUse(restrictsChannelMentions(settings)),
     );
   }
 
@@ -6691,7 +6699,7 @@ export class WorkspaceStore {
 
   /** The people with `ids` who exist, active or not, whom `askerId` can start a DM with (`DIRECT_PEOPLE`). */
   async directPeople(ids: UserId[], askerId: UserId): Promise<User[]> {
-    return this.db.all<User>(DIRECT_PEOPLE, JSON.stringify(ids), askerId);
+    return this.wall.filter(askerId, await this.db.all<User>(DIRECT_PEOPLE, JSON.stringify(ids), askerId));
   }
 
   /** The people with `ids`, whatever their status, as the people directory lists them. */
@@ -6706,12 +6714,12 @@ export class WorkspaceStore {
   async mentionable(query: string, roomId: RoomId | null, askerId: UserId): Promise<DirectoryEntry[]> {
     const rows =
       roomId === null ? await this.db.all<DirectoryRow>(MENTIONABLE_PEOPLE, query, askerId) : await this.db.all<DirectoryRow>(MENTIONABLE_MEMBERS, query, roomId, askerId);
-    return rows.map(directoryEntry);
+    return this.wall.filter(askerId, rows.map(directoryEntry));
   }
 
   /** Everyone `askerId` is told of, whatever their status, for the people directory. */
   async directory(askerId: UserId): Promise<DirectoryEntry[]> {
-    return (await this.db.all<DirectoryRow>(DIRECTORY, askerId)).map(directoryEntry);
+    return this.wall.filter(askerId, (await this.db.all<DirectoryRow>(DIRECTORY, askerId)).map(directoryEntry));
   }
 
   /** Someone as the people directory lists them, whatever their status, or null if nobody has id `userId`. */
@@ -6867,11 +6875,15 @@ export class WorkspaceStore {
    * directory lists it, or null while Ember AI is off, read together.
    */
   async availableAgents(askerId: UserId): Promise<{ ember: DirectoryEntry | null; agents: AvailableStoredAgent[] }> {
-    const [[ember], agents, rooms] = (await this.db.batch([
+    const [[emberRow], allAgents, rooms] = (await this.db.batch([
       statement(ACTIVE_PERSON, ASSISTANT_ID),
       statement(AVAILABLE_AGENTS, askerId),
       statement(AVAILABLE_AGENTS_ROOMS, askerId),
     ])) as [DirectoryRow[], Array<DirectoryRow & Pick<AgentRow, "description" | "every_open_room">>, Array<AgentRoom & { user_id: UserId }>];
+    // A partner is told of the agents they share a room with, and not of @ember, which is in none of theirs (partner layer).
+    const walled = this.wall.isPartner(askerId);
+    const agents = await this.wall.filter(askerId, allAgents);
+    const ember = walled ? undefined : emberRow;
     const roomsOf = Map.groupBy(rooms, (room) => room.user_id);
     return {
       ember: ember ? directoryEntry(ember) : null,

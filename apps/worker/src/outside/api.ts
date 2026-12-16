@@ -242,9 +242,10 @@ function askOf(body: unknown): OutsideAsk | null {
 const listOrNone = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
 
 /** The answer `body` carries to a request to connect, with what of the request it leaves out and what it ticks, or null when it carries none. */
-function answerOf(body: unknown): { ask: OutsideAsk | null; allow: boolean; without: unknown[]; ticked: unknown[] } | null {
+function answerOf(body: unknown): { ask: OutsideAsk | null; allow: boolean; without: unknown[]; ticked: unknown[]; as?: string } | null {
   if (!isObject(body) || typeof body.allow !== "boolean") return null;
-  return { ask: askOf(body.ask), allow: body.allow, without: listOrNone(body.without), ticked: listOrNone(body.with) };
+  // `as` names an account that belongs to them, which the app connects as (partner layer).
+  return { ask: askOf(body.ask), allow: body.allow, without: listOrNone(body.without), ticked: listOrNone(body.with), ...(typeof body.as === "string" && { as: body.as }) };
 }
 
 /** Why a request about connecting an AI app isn't done, for the person asking. */
@@ -292,7 +293,7 @@ export async function answerOutsideAsk(request: Request, env: Env): Promise<Resp
   const code = newSessionToken();
   const scope = grantedOutsideScopes(outsideScopesOf(ask.scope), answer.without, answer.ticked).join(" ");
   const begun = { clientId: client.id, clientName: client.name, redirectUri: ask.redirectUri, scope, resource: ask.resource, codeDigest: await tokenDigest(code, env.SESSION_SECRET), codeChallenge: ask.codeChallenge };
-  const connected = await workspace(env).connectOutside(credentials, begun);
+  const connected = await workspace(env).connectOutside(credentials, begun, answer.as);
   if (connected === "full") return problem(409, OUTSIDE_FULL);
   if (connected !== true) return refused(connected);
   return Response.json({ redirectTo: wayBack(ask, { code }, issuer) } satisfies OutsideAnswered, { headers: PRIVATE });
