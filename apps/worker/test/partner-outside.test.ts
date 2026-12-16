@@ -173,3 +173,14 @@ describe("Making someone a partner", () => {
     expect(await workspaceSql("SELECT role FROM users WHERE id = ?", pat.user.id)).toEqual([{ role: 0 }]);
   });
 });
+
+describe("The partner card's list", () => {
+  it("lists administrators the people they can make partners, and no one else", async () => {
+    const { ada, bea, pat } = await world();
+    const listed = async (session: Session) => api("/api/partner/people", { headers: as(session) });
+    expect((await listed(bea)).status).toBe(403);
+    const people = ((await (await listed(ada)).json()) as { people: Array<{ name: string; partner: boolean }> }).people;
+    expect(people.find(({ name }) => name === pat.user.name)?.partner).toBe(true);
+    expect(people.find(({ name }) => name === bea.user.name)?.partner).toBe(false);
+  });
+});
