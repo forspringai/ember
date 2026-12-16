@@ -169,6 +169,10 @@ the `private` scope never hears of DMs or private rooms. **Every events method n
 pruned from the alarm once an hour (a cursor older than that is told it was truncated); subscribers' secrets
 are sealed under `SESSION_SECRET` (AES-GCM) and never logged.
 
+Costs nothing while idle: the layer keeps nothing, and the alarm does no work for it, until an app has asked
+for events (any `events/*` request, or an app already connected when the Workspace starts), so a workspace
+that uses none pays no query for it. An app is told of what happens after its first events request.
+
 ### Delivery and limits
 
 - Addresses: https, standard port, no credentials, no IP literal, no internal names; the name is resolved
