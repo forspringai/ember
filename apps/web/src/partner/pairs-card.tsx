@@ -10,7 +10,8 @@ import { reloadPairs } from "./pairs";
 
 const BUTTON = "inline-flex min-h-11 items-center justify-center rounded-[9px] border bg-background px-3.5 py-2.5 font-medium disabled:opacity-50";
 
-export function PairsCard() {
+/** `opened`: the Partners card is open, which is when the pairs are read, so a page that never opens it asks for nothing. */
+export function PairsCard({ opened }: { opened: boolean }) {
   const [pairs, setPairs] = useState<PairView[]>([]);
   const [people, setPeople] = useState<PartnerPerson[]>([]);
   const [name, setName] = useState("");
@@ -28,8 +29,8 @@ export function PairsCard() {
     }
   }, []);
   useEffect(() => {
-    void load();
-  }, [load]);
+    if (opened) void load();
+  }, [opened, load]);
 
   const attempt = async (action: () => Promise<void>) => {
     setBusy(true);

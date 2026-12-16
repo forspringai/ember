@@ -147,7 +147,7 @@ export function PartnerCard() {
           Make agent account
         </button>
       </form>
-      <PairsCard />
+      <PairsCard opened={opened} />
     </section>
     </details>
   );
