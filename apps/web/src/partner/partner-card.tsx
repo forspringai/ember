@@ -31,7 +31,11 @@ export function PartnerCard() {
       setProblem(error instanceof Error ? error.message : "Couldn't load partners");
     }
   }, []);
-  useEffect(() => void load(), [load]);
+  const [opened, setOpened] = useState(false);
+  // Read once the card is opened, so a page that never needs it asks for nothing.
+  useEffect(() => {
+    if (opened) void load();
+  }, [opened, load]);
 
   const attempt = async (action: () => Promise<void>) => {
     setBusy(true);
@@ -48,7 +52,7 @@ export function PartnerCard() {
 
   const invite = (event: FormEvent) => {
     event.preventDefault();
-    const emailAddresses = emailAddressesIn(addresses);
+    const { emailAddresses } = emailAddressesIn(addresses);
     if (emailAddresses.length === 0) return;
     void attempt(async () => {
       const { outcomes } = await invitePartners(emailAddresses);
@@ -67,9 +71,11 @@ export function PartnerCard() {
   };
 
   return (
-    <section aria-labelledby="partners-heading" className="flex flex-col gap-3 rounded-[10px] border bg-surface px-[2ch] py-4 text-start max-md:px-3">
+    <details onToggle={(event) => event.currentTarget.open && setOpened(true)} className="rounded-[10px] border bg-surface px-[2ch] py-4 text-start max-md:px-3">
+    <summary className="cursor-pointer text-base font-semibold">Partners and their agents</summary>
+    <section aria-labelledby="partners-heading" className="mt-3 flex flex-col gap-3">
       <div>
-        <h2 id="partners-heading" className="text-base font-semibold">
+        <h2 id="partners-heading" className="sr-only">
           Partners and their agents
         </h2>
         <p className={NOTE}>A partner is in only the rooms you put them in, and sees only the people who share a room with them. An agent account belongs to a person and is kept apart as they are.</p>
@@ -141,5 +147,6 @@ export function PartnerCard() {
         </button>
       </form>
     </section>
+    </details>
   );
 }

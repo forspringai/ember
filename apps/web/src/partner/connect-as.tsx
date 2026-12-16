@@ -6,16 +6,17 @@ import { ownedAccounts } from "./api";
 // as and sees what it sees (docs/forspring-layer.md). Nothing shows without such an account.
 
 /** The accounts the person can connect an app as, once known. */
-export function useConnectableAccounts(): OwnedAccount[] {
+export function useConnectableAccounts(ready: boolean): OwnedAccount[] {
   const [accounts, setAccounts] = useState<OwnedAccount[]>([]);
   useEffect(() => {
+    if (!ready) return;
     let stopped = false;
     ownedAccounts().then(
       (found) => !stopped && setAccounts(found),
       () => undefined,
     );
     return () => void (stopped = true);
-  }, []);
+  }, [ready]);
   return accounts;
 }
 

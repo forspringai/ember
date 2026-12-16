@@ -53,7 +53,7 @@ export function OutsideConnectPage({ me, workspace }: Props) {
   /** What the app asks for that you've chosen to leave out, which starts as your direct messages and private rooms, until you tick them. */
   const [without, setWithout] = useState<OutsideScope[]>(() => [...UNTICKED_OUTSIDE_SCOPES]);
   const [connectAs, setConnectAs] = useState("");
-  const accounts = useConnectableAccounts();
+  const accounts = useConnectableAccounts(asked !== null);
   const mounted = useMounted();
   useTitle("Connect an AI app");
 
