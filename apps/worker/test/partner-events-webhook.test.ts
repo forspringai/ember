@@ -244,9 +244,12 @@ describe("delivery", () => {
     answer = (body) => (body.type ? echoing(body) : new Response("no", { status: 500 }));
     const room = await direct(ada, grace);
     await adaWrites(room.id, "lost");
-    for (let n = 0; n < MAX_ATTEMPTS; n++) {
-      await vi.waitFor(async () => { await workspaceSql("UPDATE partner_event_subscriptions SET next_attempt_at = 0"); await kick(); expect(events().length).toBeGreaterThanOrEqual(n + 1); });
-    }
+    await vi.waitFor(async () => {
+      await workspaceSql("UPDATE partner_event_subscriptions SET next_attempt_at = 0");
+      await kick();
+      expect((await subs())[0]).toMatchObject({ gap: 1, drops: 1 });
+    });
+    expect(events()).toHaveLength(MAX_ATTEMPTS);
     await vi.waitFor(async () => expect((await subs())[0]).toMatchObject({ gap: 1, drops: 1, attempts: 0 }));
     answer = echoing;
     await adaWrites(room.id, "next");
@@ -259,10 +262,11 @@ describe("delivery", () => {
     await workspaceSql("UPDATE partner_event_subscriptions SET drops = 2, gap = 0 WHERE id = ?", id);
     answer = (body) => (body.type ? echoing(body) : new Response("no", { status: 500 }));
     await adaWrites(room.id, "dropped too");
-    for (let n = 0; n < MAX_ATTEMPTS; n++) {
-      const seen = events().length;
-      await vi.waitFor(async () => { await workspaceSql("UPDATE partner_event_subscriptions SET next_attempt_at = 0"); await kick(); expect(events().length).toBeGreaterThan(seen); });
-    }
+    await vi.waitFor(async () => {
+      await workspaceSql("UPDATE partner_event_subscriptions SET next_attempt_at = 0 WHERE active = 1");
+      await kick();
+      expect((await subs())[0]).toMatchObject({ active: 0 });
+    });
     await vi.waitFor(async () => expect((await subs())[0]).toMatchObject({ active: 0, drops: 3 }));
     answer = echoing;
     expect((await subscribe()).result.deliveryStatus).toMatchObject({ active: true });
