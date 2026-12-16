@@ -47,8 +47,8 @@ export const pairsPolicy: MakeEventPolicy = (db: Db): EventPolicy => {
     let followed: AgentId[] = [];
     if (message.threadId !== undefined) {
       // What an agent writes wakes no other agent through a thread: only people's words are followed.
-      const [speaker] = [...(await pairs.ownersOf([message.senderId])).keys()];
-      if (speaker === undefined) followed = (await pairs.followers(roomId, thread, message.at)).filter((id) => id !== message.senderId && !tagged.includes(id));
+      const writtenByAgent = (await pairs.ownersOf([message.senderId])).size > 0;
+      if (!writtenByAgent) followed = (await pairs.followers(roomId, thread, message.at)).filter((id) => id !== message.senderId && !tagged.includes(id));
       await pairs.touch(roomId, thread, message.at);
     }
     decided.set(message, { ...decided.get(message), "message.mentioned": { followed: new Set(followed), pair: null } });

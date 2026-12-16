@@ -210,6 +210,19 @@ describe("following a thread", () => {
     expect(events.map(({ data }) => [data.messageId, data.followed ?? false])).toEqual([[top.id, false], [reply.id, true]]);
   });
 
+  it("does not follow what an agent writes in the thread, so agents cannot wake each other", async () => {
+    const { bea, pat, cos, patAgent, alpha } = w;
+    const cursor = await startAt(patAgent.app, "message.mentioned");
+    const root = await write(bea, alpha.peopleRoomId, "thread");
+    await write(pat, alpha.peopleRoomId, `${mention(patAgent.agent.user)} look`, root.id);
+    await vi.waitFor(async () => expect(await workspaceSql("SELECT count(*) AS n FROM partner_agent_follows")).toEqual([{ n: 1 }]));
+    expect((await called(cos.app, "send_message", { room_id: alpha.peopleRoomId, text: "an agent speaks in the thread", thread_id: root.id })).isError).toBeFalsy();
+    const person = await write(bea, alpha.peopleRoomId, "a person speaks", root.id);
+    const { events } = await eventsAfter(patAgent.app, "message.mentioned", cursor, 2);
+    expect(events.map(({ data }) => data.messageId).at(-1)).toBe(person.id);
+    expect(events).toHaveLength(2);
+  });
+
   it("stops when the agent says so with stop_following, and starts again at the next tag", async () => {
     const { bea, pat, patAgent, alpha } = w;
     const cursor = await startAt(patAgent.app, "message.mentioned");
