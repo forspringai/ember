@@ -14,6 +14,7 @@ import { inItsHang } from "@/lib/hang-people";
 import { isMuted } from "@/lib/involvement";
 import { apart, inDirectOrder, inSections, inSidebarOrder, isQuietWelcome, markedUnread, type DirectSidebarRoom, type SharedSidebarRoom } from "@/lib/room-list";
 import { cn } from "@/lib/utils";
+import { useWithoutAgentsTabs } from "@/partner/pairs";
 import { AgentBadge, useIsWithAgent } from "./agent-badge";
 import { NavigationIcon } from "./navigation-icon";
 import { opensNewDirect } from "./new-direct-dialog";
@@ -130,7 +131,7 @@ interface Props {
 export function Sidebar({
   workspaceName,
   meId,
-  rooms,
+  rooms: allRooms,
   loaded,
   favorites,
   sharedOrder,
@@ -151,6 +152,8 @@ export function Sidebar({
   onSessionChanged,
 }: Props) {
   const { tagline, huddles: hangsOn } = useAccount();
+  // The Agents tab of a pair is reached from its People room (partner pairs).
+  const rooms = useWithoutAgentsTabs(allRooms);
   const goingOn = useMemo(() => hangsGoingOn(rooms, hangs).length, [rooms, hangs]);
   const { shared, directs } = useMemo(() => apart(unreadOnly ? rooms.filter((room) => markedUnread(room, currentRoomId)) : rooms), [rooms, unreadOnly, currentRoomId]);
   const shown = useMemo(() => new Set(shared.map((room) => room.id)), [shared]);

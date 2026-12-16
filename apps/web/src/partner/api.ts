@@ -1,5 +1,5 @@
 import type { Invited } from "@ember/protocol";
-import type { OwnedAccount, PartnerPerson } from "@ember/protocol/partner";
+import type { OwnedAccount, PairView, PartnerPerson, ThreadFollow } from "@ember/protocol/partner";
 
 // The partner layer's requests (docs/forspring-layer.md), plain fetches of its own so the layer
 // stays out of Ember's `lib/api.ts`.
@@ -34,4 +34,29 @@ export function invitePartners(emailAddresses: string[]): Promise<Invited> {
 /** Makes an account that belongs to `ownerId`. */
 export async function createAccount(name: string, ownerId: string): Promise<OwnedAccount> {
   return (await call<{ account: OwnedAccount }>("/api/partner/accounts", { method: "POST", body: JSON.stringify({ name, ownerId }) })).account;
+}
+
+/** The pairs of rooms the signed-in person is in, or all of them for an administrator. */
+export async function pairs(): Promise<PairView[]> {
+  return (await call<{ pairs?: PairView[] }>("/api/partner/pairs")).pairs ?? [];
+}
+
+/** Makes a pair of a People room and its Agents tab, with `memberIds` and their agents in it. */
+export async function createPair(name: string, memberIds: string[]): Promise<PairView> {
+  return (await call<{ pair: PairView }>("/api/partner/pairs", { method: "POST", body: JSON.stringify({ name, memberIds }) })).pair;
+}
+
+/** Unlinks a pair: its two rooms stay, as ordinary rooms. */
+export async function unlinkPair(pairId: string): Promise<void> {
+  await call(`/api/partner/pairs/${encodeURIComponent(pairId)}`, { method: "DELETE" });
+}
+
+/** The agents that follow a thread of a People room. */
+export async function threadFollows(roomId: string, threadId: string): Promise<ThreadFollow[]> {
+  return (await call<{ follows?: ThreadFollow[] }>(`/api/partner/follows/${encodeURIComponent(roomId)}/${encodeURIComponent(threadId)}`)).follows ?? [];
+}
+
+/** Stops the signed-in person's agents following a thread (all of them, for an administrator). */
+export async function stopFollowing(roomId: string, threadId: string): Promise<number> {
+  return (await call<{ stopped?: number }>(`/api/partner/follows/${encodeURIComponent(roomId)}/${encodeURIComponent(threadId)}`, { method: "DELETE" })).stopped ?? 0;
 }

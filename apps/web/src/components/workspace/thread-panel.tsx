@@ -11,6 +11,7 @@ import { roomPath, useVisit } from "@/hooks/use-route";
 import { useThread } from "@/hooks/use-thread";
 import { saveThreadFollow, ThreadFollowBusContext, ThreadFollowContext, threadFollowLabel, type ThreadFollowActions } from "@/hooks/use-thread-follows";
 import { isPending, type ConnectionStatus } from "@/lib/room-state";
+import { FollowingAgents } from "@/partner/pairs";
 import type { CommandRunner, SlashCommand } from "@/lib/slash-commands";
 import { cn } from "@/lib/utils";
 import { Composer, RoomDeleted, type ComposerHandle, type ComposerScheduling } from "./composer";
@@ -163,6 +164,7 @@ export function ThreadPanel({ room, name, me, parentId, replyId, frames, status,
           </PageLink>
         </div>
       </header>
+      <FollowingAgents roomId={room.id} threadId={parentId} />
       {/* What a theme sets as the card on phones, under the header on its frame. */}
       <div data-thread-body className="flex min-h-0 min-w-0 flex-1 flex-col">
         <ThreadFollowContext value={panelFollows}>
