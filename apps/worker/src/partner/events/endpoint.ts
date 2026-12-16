@@ -61,7 +61,7 @@ export async function answerEvents(env: Env, request: Request, access: OutsideAc
   }
   const opened = (await events.partnerEvents(principal, "events/stream/open", asked.params)) as EventsAnswer;
   if ("error" in opened) return json(rpc(asked.id, opened));
-  return stream(env, asked, principal, opened.result as Opened);
+  return stream(env, asked, principal, opened.result as unknown as Opened);
 }
 
 /** The stream: notifications as server-sent events until the app leaves, access ends, or the stream has lived its few minutes, when the app opens another from its cursor. */
@@ -74,7 +74,7 @@ function stream(env: Env, asked: RpcRequest, principal: { userId: string; connec
   const release = () => {
     if (released) return;
     released = true;
-    void workspace(env).partnerEvents(principal, "events/stream/close", { lease: opened.lease }).catch(() => {});
+    void Promise.resolve(workspace(env).partnerEvents(principal, "events/stream/close", { lease: opened.lease }) as unknown).catch(() => {});
   };
   const meta = { _meta: { [SUBSCRIPTION_ID]: asked.id } };
   const body = new ReadableStream<Uint8Array>({
