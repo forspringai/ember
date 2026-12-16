@@ -3,8 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MAX_ATTEMPTS } from "../src/partner/events/events";
 import { membershipPolicy, setEventPolicy } from "../src/partner/events/policy";
 import { signWebhook, verifyWebhook } from "../src/partner/events/webhook-signing";
-import { api, connect, createRoom, direct, freshDeploy, post, workspaceSql, workspaceStub, type Session } from "./support";
-import { connectApp, joinAs, mention, newSecret, rpc, setUpAda, standInForTheInternet, type App, type Internet } from "./partner-events-support";
+import { api, connect, createRoom, direct, freshDeploy, post, roomSql, workspaceSql, workspaceStub, type Session } from "./support";
+import { agentWithApp, joinAs, mention, newSecret, ownedAccount, openStream, rpc, setUpAda, standInForTheInternet, connectApp, type App, type Internet } from "./partner-events-support";
 
 // MCP Events by webhook: the handshake, Standard Webhooks signing, the address checks, retries, time to
 // live, and the wall, which is checked again as each event is delivered.
@@ -33,8 +33,8 @@ beforeEach(async () => {
   };
   for (const host of ["hooks.example", "other.example"]) internet.receivers[host] = receiver;
   ada = await setUpAda();
-  grace = await joinAs("Grace Hopper");
-  graceApp = await connectApp(grace);
+  // Grace is an agent that belongs to Ada, which Ada writes to.
+  ({ agent: grace, app: graceApp } = await agentWithApp(ada, ada, "Grace Hopper"));
   secret = newSecret();
 });
 
@@ -200,6 +200,7 @@ describe("delivery", () => {
     expect(await verifyWebhook(secret, headers, hit!.raw, Number(headers.timestamp) + 301)).toBe(false);
     expect(await verifyWebhook(secret, { ...headers, signature: null }, hit!.raw)).toBe(false);
     // The signature is the spec's: HMAC-SHA256 over id.timestamp.body, keyed by the secret's bytes.
+    expect(hit!.headers.get("webhook-id")).toMatch(/^msg_evt_/);
     expect(headers.signature).toBe(await signWebhook(secret, headers.id!, Number(headers.timestamp), hit!.raw));
     const [row] = await subs();
     expect(row).toMatchObject({ cursor: Number(hit!.body.cursor.slice(1)), attempts: 0 });
@@ -315,7 +316,7 @@ describe("the wall at delivery", () => {
   });
 
   it("does not deliver a DM or private room to a connection that was not allowed them", async () => {
-    const reader = await connectApp(grace, "read");
+    const reader = await connectApp(ada, "read", grace.user.id);
     await subscribe({}, reader);
     const room = await direct(ada, grace);
     await adaWrites(room.id, "private");
@@ -332,7 +333,7 @@ describe("the wall at delivery", () => {
     });
     const subscribePair = (app = graceApp, id = pair) => subscribe({ name: "agents.message", arguments: { pair: id } }, app);
     const hold = (id: string) => workspaceSql(
-      `INSERT INTO partner_events (event_id, recipient_id, name, pair, room_id, message_id, sender_id, sender_name, preview, created_at) VALUES ('evt_held', ?, 'agents.message', ?, ?, 'm1', ?, 'Ada Lovelace', 'held', ?)`,
+      `INSERT INTO partner_events (rseq, event_id, recipient_id, name, pair, room_id, message_id, sender_id, created_at) VALUES (1, 'evt_held', ?, 'agents.message', ?, ?, 'm1', ?, ?)`,
       grace.user.id, id, id, ada.user.id, new Date().toISOString(),
     );
 
@@ -377,5 +378,158 @@ describe("the wall at delivery", () => {
       expect(received.at(-1)!.body.type).toBe("terminated");
       expect(events()).toEqual([]);
     });
+  });
+});
+
+describe("an agent whose owner is gone", () => {
+  /** Owen, a member, and an agent of his with an app, in a DM with him. */
+  async function owens() {
+    const owen = await joinAs("Owen Owner");
+    const { agent, app } = await agentWithApp(ada, owen, "Owen's agent");
+    const room = await direct(owen, agent);
+    return { owen, agent, app, room };
+  }
+
+  it("ends the webhook subscription, and the stream, when the owner is removed", async () => {
+    const { owen, app, room } = await owens();
+    await subscribe({}, app);
+    const stream = await openStream(app.token, { name: "message.direct", arguments: {}, cursor: null, heartbeatMs: 2000 });
+    expect((await stream.next()).method).toBe("notifications/events/active");
+    const client = await connect(room.id, owen);
+    await post(client, "hello agent");
+    client.close();
+    await delivered(1);
+    expect((await api(`/api/account/users/${owen.user.id}`, { method: "DELETE", headers: { Cookie: ada.cookie } })).status).toBe(200);
+    // What delivery finds: no live connection, so the subscription ends and the receiver is told.
+    await workspaceSql("UPDATE partner_event_subscriptions SET next_attempt_at = NULL, cursor = 0");
+    await kick();
+    expect(await subs()).toEqual([]);
+    expect(received.at(-1)!.body).toMatchObject({ type: "terminated", error: { data: { reason: "Access revoked" } } });
+    // What the stream finds on its next wait.
+    let frame = await stream.next(8_000);
+    while (frame.method !== "notifications/events/terminated") frame = await stream.next(8_000);
+    expect(frame.params.error).toMatchObject({ code: -32024 });
+    await stream.close();
+    // And the token itself is refused.
+    expect((await rpc(app.token, "events/list")).status).toBe(401);
+  });
+});
+
+describe("what a webhook says", () => {
+  it("is read from the room as it is delivered: a message deleted before then is not sent", async () => {
+    await subscribe();
+    answer = (body) => (body.type ? echoing(body) : new Response("later", { status: 503 }));
+    const room = await direct(ada, grace);
+    const client = await connect(room.id, ada);
+    const message = await post(client, "regret this");
+    await vi.waitFor(async () => { await kick(); expect(events()).toHaveLength(1); });
+    client.send({ type: "message.delete", messageId: message.id });
+    await vi.waitFor(async () => expect(await roomSql(room.id, "SELECT deleted FROM messages WHERE id = ?", message.id)).toEqual([{ deleted: 1 }]));
+    answer = echoing;
+    await workspaceSql("UPDATE partner_event_subscriptions SET next_attempt_at = 0");
+    await kick();
+    expect(events()).toHaveLength(1);
+    expect((await subs())[0]!.cursor).toBeGreaterThan(0);
+    client.close();
+  });
+
+  it("gives an event the same id whoever subscribed, so resubscribing does not deliver it again", async () => {
+    await subscribe();
+    const room = await direct(ada, grace);
+    await adaWrites(room.id, "once only");
+    await delivered(1);
+    const first = events()[0]!.headers.get("webhook-id");
+    await rpc(graceApp.token, "events/unsubscribe", { name: "message.direct", arguments: {}, delivery: { url: HOOK } });
+    await subscribe({ cursor: "c0" });
+    await delivered(2);
+    expect(events()[1]!.headers.get("webhook-id")).toBe(first);
+  });
+});
+
+describe("the work a run does", () => {
+  it("stops sending once its budget is spent and leaves the rest due", async () => {
+    await subscribe();
+    const room = await direct(ada, grace);
+    for (let n = 0; n < 4; n++) await adaWrites(room.id, `m${n}`);
+    await vi.waitFor(async () => expect(await workspaceSql("SELECT count(*) AS n FROM partner_events")).toEqual([{ n: 4 }]));
+    // A receiver that answers slowly, so a run's budget is spent after the first event.
+    const real = Date.now;
+    let skew = 0;
+    answer = (body) => (body.type ? echoing(body) : ((skew += 25_000), new Response("ok")));
+    vi.spyOn(Date, "now").mockImplementation(() => real() + skew);
+    await kick();
+    expect(events()).toHaveLength(1);
+    const [row] = await subs();
+    expect(row!.next_attempt_at).toBeNull();
+    // Still due: the alarm is set to come back for the rest.
+    const [{ next }] = (await workspaceSql("SELECT min(cursor) AS next FROM partner_event_subscriptions")) as [{ next: number }];
+    expect(next).toBe(1);
+    skew = 0;
+    answer = echoing;
+    await kick();
+    await kick();
+    await kick();
+    expect(events().length).toBe(4);
+  });
+
+  it("sends to several receivers at once, a few at a time", async () => {
+    for (const n of [1, 2, 3, 4]) await subscribe({}, graceApp, `https://hooks.example/${n}`);
+    const room = await direct(ada, grace);
+    let live = 0;
+    let most = 0;
+    answer = async (body) => {
+      if (body.type) return echoing(body);
+      live++;
+      most = Math.max(most, live);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      live--;
+      return new Response("ok");
+    };
+    await adaWrites(room.id, "to all four");
+    await vi.waitFor(async () => { await kick(); expect(events()).toHaveLength(4); });
+    expect(most).toBeGreaterThan(1);
+    expect(most).toBeLessThanOrEqual(4);
+  });
+
+  it("tries again later when the resolver does not answer, and gives up for good only on a private address", async () => {
+    await subscribe();
+    const room = await direct(ada, grace);
+    delete internet.addresses["hooks.example"];
+    await adaWrites(room.id, "resolver down");
+    await vi.waitFor(async () => { await kick(); expect((await subs())[0]).toMatchObject({ attempts: 1, last_error: "connection_refused" }); });
+    expect(await subs()).toHaveLength(1);
+    internet.addresses["hooks.example"] = ["93.184.216.34"];
+    await workspaceSql("UPDATE partner_event_subscriptions SET next_attempt_at = 0");
+    await kick();
+    expect(events()).toHaveLength(1);
+  });
+
+  it("prunes from the alarm, once an hour: events past a week, and addresses nobody subscribes to", async () => {
+    await workspaceSql(`INSERT INTO partner_events (rseq, event_id, recipient_id, name, room_id, message_id, sender_id, created_at) VALUES (1, 'evt_old', ?, 'message.direct', 'r', 'm', 'x', '2020-01-01T00:00:00.000Z')`, grace.user.id);
+    await workspaceSql(`INSERT INTO partner_event_counters (recipient_id, last) VALUES (?, 1) ON CONFLICT DO UPDATE SET last = 1`, grace.user.id);
+    await workspaceSql(`INSERT INTO partner_event_endpoints (principal_id, url, verified_at) VALUES (?, 'https://gone.example/x', '2020-01-01T00:00:00.000Z')`, grace.user.id);
+    await kick();
+    expect(await workspaceSql("SELECT count(*) AS n FROM partner_events")).toEqual([{ n: 0 }]);
+    expect(await workspaceSql("SELECT count(*) AS n FROM partner_event_endpoints")).toEqual([{ n: 0 }]);
+    expect(await workspaceSql("SELECT floor FROM partner_event_counters WHERE recipient_id = ?", grace.user.id)).toEqual([{ floor: 1 }]);
+    const [{ value }] = (await workspaceSql("SELECT value FROM partner_event_state WHERE key = 'pruned_at'")) as [{ value: number }];
+    expect(Date.now() - value).toBeLessThan(60_000);
+    // Not again within the hour.
+    await workspaceSql(`INSERT INTO partner_events (rseq, event_id, recipient_id, name, room_id, message_id, sender_id, created_at) VALUES (2, 'evt_old2', ?, 'message.direct', 'r', 'm2', 'x', '2020-01-01T00:00:00.000Z')`, grace.user.id);
+    await kick();
+    expect(await workspaceSql("SELECT count(*) AS n FROM partner_events")).toEqual([{ n: 1 }]);
+  });
+});
+
+describe("the read scope at delivery", () => {
+  it("ends a subscription whose connection may no longer read", async () => {
+    await subscribe();
+    const room = await direct(ada, grace);
+    await adaWrites(room.id, "while it could read");
+    await workspaceSql("UPDATE outside_connections SET scope = 'write' WHERE id = ?", graceApp.connectionId);
+    await workspaceSql("UPDATE partner_event_subscriptions SET next_attempt_at = 0");
+    await kick();
+    expect(await subs()).toEqual([]);
+    expect(events()).toEqual([]);
   });
 });

@@ -37,6 +37,20 @@ export async function joinAs(name: string): Promise<Session> {
   return session;
 }
 
+/** An agent: an account that belongs to `owner`, made by `administrator`, which an app connects as. */
+export async function ownedAccount(administrator: Session, owner: Session, name: string): Promise<Session> {
+  const response = await api("/api/partner/accounts", { method: "POST", headers: { Cookie: administrator.cookie }, body: JSON.stringify({ name, ownerId: owner.user.id }) });
+  expect(response.status, await response.clone().text()).toBe(200);
+  const { account } = (await response.json()) as { account: { id: string; name: string } };
+  return { user: { id: account.id, name: account.name } as Session["user"], cookie: "" };
+}
+
+/** An agent of `owner`, with an app connected as it. */
+export async function agentWithApp(administrator: Session, owner: Session, name: string, scope = "read private"): Promise<{ agent: Session; app: App }> {
+  const agent = await ownedAccount(administrator, owner, name);
+  return { agent, app: await connectApp(owner, scope, agent.user.id) };
+}
+
 export interface App {
   session: Session;
   token: string;
@@ -44,12 +58,12 @@ export interface App {
 }
 
 /** Connects an AI app as `session` with `scope`, which the person allows, and answers its access token. */
-export async function connectApp(session: Session, scope = "read private"): Promise<App> {
+export async function connectApp(session: Session, scope = "read private", account?: string): Promise<App> {
   const challenge = toBase64url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(VERIFIER)))).replace(/=+$/, "");
   const registered = await api("/oauth/register", { method: "POST", headers: { "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.9" }, body: JSON.stringify({ client_name: "Claude", redirect_uris: [BACK] }) });
   const clientId = ((await registered.json()) as { client_id: string }).client_id;
   const ask = { responseType: "code", clientId, redirectUri: BACK, state: "s", codeChallenge: challenge, codeChallengeMethod: "S256", scope, resource: MCP };
-  const answered = await api("/api/outside/answers", { method: "POST", headers: { Cookie: session.cookie }, body: JSON.stringify({ ask, allow: true, with: scope.split(" ").includes("private") ? ["private"] : [] }) });
+  const answered = await api("/api/outside/answers", { method: "POST", headers: { Cookie: session.cookie }, body: JSON.stringify({ ask, allow: true, with: scope.split(" ").includes("private") ? ["private"] : [], ...(account && { as: account }) }) });
   expect(answered.status, await answered.clone().text()).toBe(200);
   const code = new URL(((await answered.json()) as { redirectTo: string }).redirectTo).searchParams.get("code")!;
   const exchanged = await api("/oauth/token", {
@@ -59,7 +73,7 @@ export async function connectApp(session: Session, scope = "read private"): Prom
   });
   expect(exchanged.status, await exchanged.clone().text()).toBe(200);
   const { access_token: token } = (await exchanged.json()) as { access_token: string };
-  const [{ id }] = (await workspaceSql("SELECT id FROM outside_connections WHERE user_id = ? ORDER BY created_at DESC", session.user.id)) as [{ id: string }];
+  const [{ id }] = (await workspaceSql("SELECT id FROM outside_connections WHERE user_id = ? ORDER BY created_at DESC", account ?? session.user.id)) as [{ id: string }];
   return { session, token, connectionId: id };
 }
 

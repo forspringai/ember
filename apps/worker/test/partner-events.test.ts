@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { membershipPolicy, setEventPolicy } from "../src/partner/events/policy";
-import { admin, connectApp, joinAs, mention, openStream, rpc, setUpAda, standInForTheInternet, type App } from "./partner-events-support";
+import { agentWithApp, joinAs, mention, openStream, ownedAccount, rpc, setUpAda, standInForTheInternet, type App } from "./partner-events-support";
 import { api, connect, createRoom, direct, freshDeploy, post, workspaceSql, type Session } from "./support";
 
 // MCP Events as an AI app asks for them: events/list, events/poll and events/stream, and the wall, which
@@ -9,7 +9,6 @@ import { api, connect, createRoom, direct, freshDeploy, post, workspaceSql, type
 let ada: Session;
 let grace: Session;
 let alan: Session;
-let adaApp: App;
 let graceApp: App;
 let alanApp: App;
 
@@ -17,9 +16,9 @@ beforeEach(async () => {
   await freshDeploy();
   standInForTheInternet();
   ada = await setUpAda();
-  grace = await joinAs("Grace Hopper");
-  alan = await joinAs("Alan Turing");
-  [adaApp, graceApp, alanApp] = [await connectApp(ada), await connectApp(grace), await connectApp(alan)];
+  // Grace and Alan are agents that belong to Ada, which Ada writes to.
+  ({ agent: grace, app: graceApp } = await agentWithApp(ada, ada, "Grace Hopper"));
+  ({ agent: alan, app: alanApp } = await agentWithApp(ada, ada, "Alan Turing"));
 });
 
 afterEach(() => {
@@ -96,9 +95,8 @@ describe("events/poll", () => {
     });
     expect(events[0]!.data.preview.length).toBeLessThanOrEqual(140);
     expect([truncated, hasMore, nextPollMs]).toEqual([false, false, 1000]);
-    // Once: from the cursor it gave, nothing more, and the sender is told of nothing she wrote.
+    // Once: from the cursor it gave, nothing more, and .
     expect((await rpc(graceApp.token, "events/poll", { name: "message.direct", cursor: after })).result.events).toEqual([]);
-    expect((await rpc(adaApp.token, "events/poll", { name: "message.direct", cursor: await start(adaApp, "message.direct") })).result.events).toEqual([]);
   });
 
   it("tells a person who is mentioned, and nobody else in the room", async () => {
@@ -148,7 +146,7 @@ describe("events/poll", () => {
     const cursor = await start(graceApp, "message.direct");
     await adaWrites(room.id, "one");
     await polled(graceApp, "message.direct", cursor);
-    await workspaceSql("UPDATE partner_event_state SET value = 999 WHERE key = 'floor'");
+    await workspaceSql("UPDATE partner_event_counters SET floor = 999");
     const answer = (await rpc(graceApp.token, "events/poll", { name: "message.direct", cursor })).result;
     expect(answer).toMatchObject({ truncated: true, events: [] });
   });
@@ -175,7 +173,7 @@ describe("the wall", () => {
   });
 
   it("keeps a connection that did not get the private scope from DMs and private rooms, which it reaches no other way", async () => {
-    const reader = await connectApp(grace, "read");
+    const reader = await connectApp(ada, "read", grace.user.id);
     const room = await direct(ada, grace);
     const closed = await createRoom("Leads", { closedTo: [ada.user.id, grace.user.id], as: ada });
     const open = await createRoom("Open", { as: ada });
@@ -254,13 +252,12 @@ describe("events/stream", () => {
 });
 
 describe("what it keeps", () => {
-  it("keeps something only for people with an app connected", async () => {
+  it("keeps something only for agents with an app connected", async () => {
     const room = await createRoom("Leads", { closedTo: [ada.user.id, grace.user.id], as: ada });
-    const stranger = await joinAs("No App");
+    const stranger = await ownedAccount(ada, ada, "No App");
     await api(`/api/rooms/${room.id}/members`, { method: "PATCH", headers: { Cookie: ada.cookie }, body: JSON.stringify({ addedIds: [stranger.user.id] }) });
     await adaWrites(room.id, `${mention(stranger.user)} ${mention(grace.user)} hi`);
     await vi.waitFor(async () => expect(await workspaceSql("SELECT recipient_id FROM partner_events")).toEqual([{ recipient_id: grace.user.id }]));
-    expect(admin.name).toBe("Ada Lovelace");
   });
 
   it("keeps an event once, though the Workspace is told of its room's events again", async () => {
@@ -268,13 +265,138 @@ describe("what it keeps", () => {
     await adaWrites(room.id, "once");
     await vi.waitFor(async () => expect(await workspaceSql("SELECT count(*) AS n FROM partner_events")).toEqual([{ n: 1 }]));
     const [{ message_id: messageId }] = (await workspaceSql("SELECT message_id FROM partner_events")) as [{ message_id: string }];
-    await workspaceSql("DELETE FROM partner_events WHERE message_id = ?", messageId);
-    await workspaceSql(
-      `INSERT INTO partner_events (event_id, recipient_id, name, room_id, message_id, sender_id, sender_name, preview, created_at) VALUES ('evt_a', ?, 'message.direct', ?, ?, 'x', 'x', 'x', 'now')`,
-      grace.user.id,
-      room.id,
-      messageId,
-    );
-    await expect(workspaceSql(`INSERT INTO partner_events (event_id, recipient_id, name, room_id, message_id, sender_id, sender_name, preview, created_at) VALUES ('evt_b', ?, 'message.direct', ?, ?, 'x', 'x', 'x', 'now')`, grace.user.id, room.id, messageId)).rejects.toThrow();
+    await expect(
+      workspaceSql(`INSERT INTO partner_events (rseq, event_id, recipient_id, name, room_id, message_id, sender_id, created_at) VALUES (9, 'evt_b', ?, 'message.direct', ?, ?, 'x', 'now')`, grace.user.id, room.id, messageId),
+    ).rejects.toThrow();
+  });
+
+  it("keeps no words: not the message, nor its sender's name, nor the room's", async () => {
+    const room = await createRoom("Secret plans", { closedTo: [ada.user.id, grace.user.id], as: ada });
+    await adaWrites(room.id, `${mention(grace.user)} the launch code is 12345`);
+    await vi.waitFor(async () => expect(await workspaceSql("SELECT count(*) AS n FROM partner_events")).toEqual([{ n: 1 }]));
+    expect(JSON.stringify(await workspaceSql("SELECT * FROM partner_events"))).not.toMatch(/12345|launch|Secret plans|Ada Lovelace/);
+  });
+});
+
+describe("who an agent hears of (the default policy)", () => {
+  it("tells an agent only of what its owner writes: not what someone else writes, nor what a person with no owner is told", async () => {
+    const bea = await joinAs("Bea Member");
+    const room = await createRoom("Leads", { closedTo: [ada.user.id, bea.user.id, grace.user.id], as: ada });
+    const dm = await direct(bea, grace);
+    const [mentioned, direct$] = [await start(graceApp, "message.mentioned"), await start(graceApp, "message.direct")];
+    const client = await connect(room.id, bea);
+    await post(client, `${mention(grace.user)} from Bea, who is not its owner`);
+    client.close();
+    const chat = await connect(dm.id, bea);
+    await post(chat, "a DM from Bea");
+    chat.close();
+    await adaWrites(room.id, `${mention(grace.user)} from its owner`);
+    const { events } = await polled(graceApp, "message.mentioned", mentioned);
+    expect(events.map((event) => event.data.preview)).toEqual(["@Grace Hopper from its owner"]);
+    expect((await rpc(graceApp.token, "events/poll", { name: "message.direct", cursor: direct$ })).result.events).toEqual([]);
+    // task.handoff and agents.message are the paired rooms' to decide: nothing by default.
+    for (const name of ["task.handoff"]) expect((await rpc(graceApp.token, "events/poll", { name, cursor: "c0" })).result.events).toEqual([]);
+  });
+
+  it("holds even when a replacement policy hands an agent a room it is not a member of", async () => {
+    const outside = await createRoom("Not for Grace", { closedTo: [ada.user.id], as: ada });
+    const cursor = await start(graceApp, "message.mentioned");
+    setEventPolicy((db) => ({ ...membershipPolicy(db), eventRecipients: async () => [grace.user.id], canSeeRoom: async () => true }));
+    await adaWrites(outside.id, `${mention(grace.user)} not a member`);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(await workspaceSql("SELECT count(*) AS n FROM partner_events")).toEqual([{ n: 0 }]);
+    // And one kept before, for a room it was in, is not told once it is out of it, whatever the policy says.
+    const room = await createRoom("Leads", { closedTo: [ada.user.id, grace.user.id], as: ada });
+    await adaWrites(room.id, `${mention(grace.user)} inside`);
+    await vi.waitFor(async () => expect(await workspaceSql("SELECT count(*) AS n FROM partner_events")).toEqual([{ n: 1 }]));
+    await api(`/api/rooms/${room.id}/members`, { method: "PATCH", headers: { Cookie: ada.cookie }, body: JSON.stringify({ removedIds: [grace.user.id] }) });
+    expect((await rpc(graceApp.token, "events/poll", { name: "message.mentioned", cursor })).result.events).toEqual([]);
+  });
+});
+
+describe("what an app may ask", () => {
+  it("needs the read scope for every events method", async () => {
+    await workspaceSql("UPDATE outside_connections SET scope = 'write' WHERE id = ?", graceApp.connectionId);
+    for (const [method, params] of [
+      ["events/list", {}],
+      ["events/poll", { name: "message.direct", cursor: null }],
+      ["events/subscribe", { name: "message.direct", cursor: null, delivery: { mode: "webhook", url: "https://hooks.example/x", secret: "whsec_" + btoa("s".repeat(32)) } }],
+      ["events/unsubscribe", { name: "message.direct", delivery: { url: "https://hooks.example/x" } }],
+    ] as const) {
+      expect((await rpc(graceApp.token, method, params)).error, method).toMatchObject({ code: -32024, data: { reason: "read_scope" } });
+    }
+    const response = await api("/mcp", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", Authorization: `Bearer ${graceApp.token}` },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 3, method: "events/stream", params: { name: "message.direct", cursor: null } }),
+    });
+    expect(response.headers.get("Content-Type")).toContain("json");
+    expect(((await response.json()) as { error: { code: number } }).error.code).toBe(-32024);
+  });
+
+  it("limits requests per connection", async () => {
+    let last;
+    for (let n = 0; n < 125; n++) last = await rpc(graceApp.token, "events/list");
+    expect(last!.error?.code).toBe(-32025);
+    // Another connection is not held up by it.
+    expect((await rpc(alanApp.token, "events/list")).error).toBeUndefined();
+  });
+
+  it("allows only a few streams at once for a connection, and a place is free again once a stream ends", async () => {
+    const open = [];
+    for (let n = 0; n < 3; n++) {
+      const stream = await openStream(graceApp.token, { name: "message.direct", cursor: null });
+      expect((await stream.next()).method).toBe("notifications/events/active");
+      open.push(stream);
+    }
+    const refused = await api("/mcp", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", Authorization: `Bearer ${graceApp.token}` },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 3, method: "events/stream", params: { name: "message.direct", cursor: null } }),
+    });
+    expect(((await refused.json()) as { error: { code: number } }).error.code).toBe(-32025);
+    await open[0]!.close();
+    await vi.waitFor(async () => {
+      const again = await openStream(graceApp.token, { name: "message.direct", cursor: null });
+      expect((await again.next()).method).toBe("notifications/events/active");
+      await again.close();
+    });
+    for (const stream of open.slice(1)) await stream.close();
+  });
+
+  it("gives a stream no heartbeat faster than every two seconds", async () => {
+    const stream = await openStream(graceApp.token, { name: "message.direct", arguments: {}, cursor: null, heartbeatMs: 10 });
+    expect((await stream.next()).params.heartbeatMs).toBe(2000);
+    await stream.close();
+  });
+});
+
+describe("cursors", () => {
+  it("say nothing of other people's events: each is numbered in its recipient's own count", async () => {
+    const room = await createRoom("Leads", { closedTo: [ada.user.id, grace.user.id, alan.user.id], as: ada });
+    for (let n = 0; n < 5; n++) await adaWrites(room.id, `${mention(alan.user)} ${n}`);
+    await vi.waitFor(async () => expect(await workspaceSql("SELECT count(*) AS n FROM partner_events")).toEqual([{ n: 5 }]));
+    // Grace has had none, so from now is the start of her own count, whatever Alan has had.
+    expect(await start(graceApp, "message.mentioned")).toBe("c0");
+    expect(await start(alanApp, "message.mentioned")).toBe("c5");
+    const [{ n }] = (await workspaceSql("SELECT count(*) AS n FROM partner_events WHERE recipient_id = ? AND rseq = 1", alan.user.id)) as [{ n: number }];
+    expect(n).toBe(1);
+  });
+});
+
+describe("what an event says", () => {
+  it("is read from the room as it is served: an edit shows as it is now, a deleted message is not told of", async () => {
+    const room = await createRoom("Leads", { closedTo: [ada.user.id, grace.user.id], as: ada });
+    const cursor = await start(graceApp, "message.mentioned");
+    const client = await connect(room.id, ada);
+    const message = await post(client, `${mention(grace.user)} first draft`);
+    await vi.waitFor(async () => expect(await workspaceSql("SELECT count(*) AS n FROM partner_events")).toEqual([{ n: 1 }]));
+    client.send({ type: "message.update", messageId: message.id, body: `${mention(grace.user)} corrected` });
+    await vi.waitFor(async () => expect((await rpc(graceApp.token, "events/poll", { name: "message.mentioned", cursor })).result.events[0]?.data.preview).toBe("@Grace Hopper corrected"));
+    const second = await post(client, `${mention(grace.user)} to be deleted`);
+    await vi.waitFor(async () => expect(await workspaceSql("SELECT count(*) AS n FROM partner_events")).toEqual([{ n: 2 }]));
+    client.send({ type: "message.delete", messageId: second.id });
+    await vi.waitFor(async () => expect((await rpc(graceApp.token, "events/poll", { name: "message.mentioned", cursor })).result.events.map((e: any) => e.data.messageId)).toEqual([message.id]));
+    client.close();
   });
 });
