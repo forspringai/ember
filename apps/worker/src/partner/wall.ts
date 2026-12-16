@@ -90,6 +90,8 @@ export class Wall {
   async directMembers<T extends { id: UserId }>(starterId: UserId, people: T[]): Promise<T[]> {
     let kept = people;
     for (const walled of [starterId, ...people.map(({ id }) => id)].filter((id) => this.isPartner(id))) {
+      // Someone dropped for another partner who can't see them is no longer there to hold the DM to anything.
+      if (walled !== starterId && !kept.some(({ id }) => id === walled)) continue;
       const sharing = await this.sharing(walled);
       kept = kept.filter(({ id }) => id === walled || sharing.has(id) || (walled !== starterId && !this.isPartner(id)));
     }

@@ -23,8 +23,8 @@ async function world() {
   const ada = await setUp();
   const [bea, cy] = [await joinMember("Bea Member"), await joinMember("Cy Member")];
   const [pat, quinn] = [await joinPartner(ada, "Pat Partner"), await joinPartner(ada, "Quinn Partner")];
-  const alpha = await closedRoom("alpha", ada, bea, pat);
-  const beta = await closedRoom("beta", ada, cy, quinn);
+  const alpha = await closedRoom("alpha", ada, ada, bea, pat);
+  const beta = await closedRoom("beta", ada, ada, cy, quinn);
   return { ada, bea, cy, pat, quinn, alpha, beta };
 }
 
