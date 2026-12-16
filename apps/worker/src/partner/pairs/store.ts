@@ -84,13 +84,38 @@ export class PairStore {
   }
 
   /** The members of `roomId` that belong to no one: people, and whatever else was put there that is no one's agent. */
-  async peopleIn(roomId: string): Promise<UserId[]> {
+  async peopleIn(roomId: string, withBots = true): Promise<UserId[]> {
     return idsOf(
       await this.db.all<{ user_id: UserId }>(
-        `SELECT memberships.user_id FROM memberships JOIN users ON users.id = memberships.user_id WHERE memberships.room_id = ? AND users.owner_id IS NULL ORDER BY memberships.user_id`,
+        `SELECT memberships.user_id FROM memberships JOIN users ON users.id = memberships.user_id WHERE memberships.room_id = ?1 AND users.owner_id IS NULL AND (?2 = 1 OR users.role <> 2) ORDER BY memberships.user_id`,
         roomId,
+        withBots ? 1 : 0,
       ),
     );
+  }
+
+  /** Which of `ids` are agents picked for some pair. */
+  async pickedAmong(ids: readonly UserId[]): Promise<Set<UserId>> {
+    if (ids.length === 0) return new Set();
+    return new Set(idsOf(await this.db.all<{ user_id: UserId }>(`SELECT DISTINCT agent_id AS user_id FROM partner_pair_agents WHERE agent_id IN (SELECT value FROM json_each(?))`, JSON.stringify(ids))));
+  }
+
+  /** The rooms (the Agents and People rooms of every pair) that `agentId` is picked for. */
+  async pairRoomsOf(agentId: UserId): Promise<string[]> {
+    return (await this.pairsPickedFor(agentId)).flatMap((pair) => [pair.peopleRoomId, pair.agentsRoomId]);
+  }
+
+  /** The DMs `agentId` is in that are not just it and `ownerId`. */
+  async strayDirects(agentId: UserId, ownerId: UserId): Promise<string[]> {
+    return (
+      await this.db.all<{ room_id: string }>(
+        `SELECT memberships.room_id FROM memberships JOIN rooms ON rooms.id = memberships.room_id AND rooms.kind = 'direct'
+           WHERE memberships.user_id = ?1 AND (SELECT count(*) FROM memberships AS m WHERE m.room_id = memberships.room_id) <> 2
+              OR memberships.user_id = ?1 AND NOT EXISTS (SELECT 1 FROM memberships AS m WHERE m.room_id = memberships.room_id AND m.user_id = ?2)`,
+        agentId,
+        ownerId,
+      )
+    ).map((row) => row.room_id);
   }
 
   // The agents picked for pairs.
@@ -187,6 +212,14 @@ export class PairStore {
     return new Map(rows.map((row) => [row.id, row.owner_id]));
   }
 
+  /** For each of `ids`, whether it is the agent `agentId`'s owner and whether it is a partner. */
+  async senderInfo(agentId: UserId, ids: readonly UserId[]): Promise<Map<UserId, { fromOwner: boolean; isPartner: boolean }>> {
+    if (ids.length === 0) return new Map();
+    const owner = await this.ownerOf(agentId);
+    const rows = await this.db.all<{ id: UserId; partner: number }>(`SELECT id, partner FROM users WHERE id IN (SELECT value FROM json_each(?))`, JSON.stringify([...new Set(ids)]));
+    return new Map(rows.map((row) => [row.id, { fromOwner: owner === row.id, isPartner: row.partner === 1 }]));
+  }
+
   /** Whether `userId` is a machine: an agent, or a bot (webhook bots and Ember's own AI among them). */
   async isMachine(userId: UserId): Promise<boolean> {
     return (await this.db.all(`SELECT 1 FROM users WHERE id = ? AND (owner_id IS NOT NULL OR role = 2)`, userId)).length > 0;
@@ -222,7 +255,7 @@ export class PairStore {
   async follow(agentId: UserId, ownerId: UserId, roomId: string, threadId: string, at: string): Promise<void> {
     await this.db.run(
       `INSERT INTO partner_agent_follows (agent_id, room_id, thread_id, owner_id, following, everyone, started_at, last_activity_at) VALUES (?1, ?3, ?4, ?2, 1, 0, ?5, ?5)
-       ON CONFLICT (agent_id, room_id, thread_id) DO UPDATE SET following = 1, owner_id = excluded.owner_id, started_at = excluded.started_at, last_activity_at = excluded.last_activity_at, stopped_by = NULL, stopped_at = NULL`,
+       ON CONFLICT (agent_id, room_id, thread_id) DO UPDATE SET everyone = CASE WHEN following = 1 THEN everyone ELSE 0 END, following = 1, owner_id = excluded.owner_id, started_at = excluded.started_at, last_activity_at = excluded.last_activity_at, stopped_by = NULL, stopped_at = NULL`,
       agentId,
       ownerId,
       roomId,

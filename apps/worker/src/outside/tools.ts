@@ -3,7 +3,7 @@ import { hasWords, HISTORY_PAGE_SIZE, MAX_MESSAGE_HTML_LENGTH, MAX_SEARCH_LENGTH
 import type { OutsideScope } from "@ember/protocol/outside";
 import { markdownHtml, MAX_MARKDOWN_LENGTH } from "../bots/markdown";
 import type { Env } from "../env";
-import { registerPairTools } from "../partner/pairs/tools";
+import { registerPairTools, withSenders } from "../partner/pairs/tools";
 import { searchIndex } from "../search-index";
 import { matchesOf } from "../searches";
 import { workspace, type OutsideAccess } from "../workspace";
@@ -116,7 +116,9 @@ async function readRoom(env: Env, access: OutsideAccess, { room_id: roomId, befo
   if (before !== undefined && typeof before !== "string") throw new Refused("Give `before` as a message's id.");
   const page = await readIn(env, access, room, env.CHAT_ROOM.getByName(room.id).outsidePage(room.id, before === undefined ? {} : { before }));
   if (!page) throw new Refused("The room has no message with the id given as `before`.");
-  return { room: shownRoom(room, access.userId), messages: page.messages.map(shownMessage), older: page.hasMore && page.messages.length > 0 ? page.messages[0]!.id : null };
+  const messages = page.messages.map(shownMessage);
+  await withSenders(env, access, page.messages, messages);
+  return { room: shownRoom(room, access.userId), messages, older: page.hasMore && page.messages.length > 0 ? page.messages[0]!.id : null };
 }
 
 /** A thread: the message it's under, then its newest replies, oldest first. */
@@ -125,7 +127,10 @@ async function readThread(env: Env, access: OutsideAccess, { room_id: roomId, me
   const thread = typeof messageId === "string" ? await readIn(env, access, room, env.CHAT_ROOM.getByName(room.id).botThread(room.id, messageId)) : null;
   if (!thread) throw new Refused("The room has no message with that id that a thread could be under. A reply's thread is under the message its `reply_to` names.");
   const [message, ...replies] = thread;
-  return { room: shownRoom(room, access.userId), message: shownMessage(message!), replies: replies.map(shownMessage) };
+  const shown = [shownMessage(message!), ...replies.map(shownMessage)];
+  await withSenders(env, access, thread, shown);
+  const [first, ...rest] = shown;
+  return { room: shownRoom(room, access.userId), message: first, replies: rest };
 }
 
 /** The newest messages with every word of `words`, in the rooms of the person's that the app reaches, or the one `room_id` names, from the match `after` on. */
@@ -142,10 +147,9 @@ async function searchMessages(env: Env, access: OutsideAccess, { words, room_id:
   // Of the rooms it found something in, it answers from those it still reaches, as `readIn` does.
   const reached = new Set((await workspace(env).outsideReadable(access)).map(({ id }) => id));
   const byId = new Map(rooms.filter(({ id }) => reached.has(id)).map((room) => [room.id, shownRoom(room, access.userId)]));
-  const matches = found.flatMap(({ message }) => {
-    const room = byId.get(message.roomId);
-    return room ? [{ room, ...shownMessage(message) }] : [];
-  });
+  const kept = found.filter(({ message }) => byId.has(message.roomId));
+  const matches = kept.map(({ message }) => ({ room: byId.get(message.roomId)!, ...shownMessage(message) }));
+  await withSenders(env, access, kept.map(({ message }) => message), matches);
   // The index numbers its matches, so the search after this one starts past the last it took.
   return { matches, next: taken.length < hits.length ? taken.at(-1)!.number : next };
 }

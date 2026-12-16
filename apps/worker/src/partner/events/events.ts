@@ -49,6 +49,8 @@ const EVENTS_PER_SUBSCRIPTION_RUN = 10;
 const HANDSHAKES_PER_MINUTE = 6;
 /** How many events of the Agents tab written by agents or bots one agent is told of in a minute: past it they are dropped, so agents can't wake each other in a loop. People's are never limited. */
 export const AGENT_EVENTS_PER_MINUTE = 30;
+/** How many Agents-tab messages by agents or bots in one thread one agent is told of an hour: the hop limit on agents answering agents. */
+export const AGENT_EVENTS_PER_THREAD = 20;
 const STREAM_LEASE_MS = 4 * 60 * 1000 + 15_000;
 
 const WEBHOOK_SECRET_PURPOSE = "partner-event-secret";
@@ -120,6 +122,8 @@ export class PartnerEvents {
   private readonly requests = new FixedWindowLimit(REQUESTS_PER_MINUTE, 60_000);
   /** What each agent may be told of the Agents tab's messages written by agents or bots, a minute at a time. */
   agentBudget = new FixedWindowLimit(AGENT_EVENTS_PER_MINUTE, 60_000);
+  /** The same, for each thread, an hour at a time. */
+  agentThreadBudget = new FixedWindowLimit(AGENT_EVENTS_PER_THREAD, 60 * 60_000);
   /** The streams open for each connection, as when each lease runs out. */
   private readonly streams = new Map<string, number[]>();
   private waiting = new Set<() => void>();
@@ -181,6 +185,7 @@ export class PartnerEvents {
           // Whatever the policy says, an agent hears only of a room it is a member of.
           if (!(await isMember(this.host.db, recipientId, roomId))) continue;
           if (machine && !this.agentBudget.attempt(recipientId, this.now())) continue;
+          if (machine && message.threadId !== undefined && !this.agentThreadBudget.attempt(`${recipientId}:${message.threadId}`, this.now())) continue;
           made.push({
             eventId: randomId("evt"),
             recipientId,

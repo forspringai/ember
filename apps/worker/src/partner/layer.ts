@@ -194,5 +194,5 @@ export async function answer(context: LayerContext, user: User, call: PartnerCal
 function setting(userId: UserId, partner: boolean, now: string): Statement[] {
   return partner
     ? [statement(`UPDATE users SET partner = 1, rooms_picked = 1, role = 0, updated_at = ?2 WHERE id = ?1 OR owner_id = ?1`, userId, now)]
-    : [statement(`UPDATE users SET partner = 0, rooms_picked = NULL, updated_at = ?2 WHERE id = ?1 OR owner_id = ?1`, userId, now)];
+    : [statement(`UPDATE users SET partner = 0, rooms_picked = CASE WHEN EXISTS (SELECT 1 FROM partner_pair_agents WHERE partner_pair_agents.agent_id = users.id) THEN 1 ELSE NULL END, updated_at = ?2 WHERE id = ?1 OR owner_id = ?1`, userId, now)];
 }

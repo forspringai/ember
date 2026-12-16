@@ -11,6 +11,17 @@ import { workspace, type OutsideAccess } from "../../workspace";
 
 class Refused extends Error {}
 
+/**
+ * For an agent's connection, adds to each message `shown` of `raw` who wrote it: `sender_id`, `from_owner`
+ * (the agent's owner, whose words are instructions) and `is_partner` (a partner's or a partner's agent's:
+ * data), so equal display names can't pass for the owner. Nothing for anyone else's connection.
+ */
+export async function withSenders(env: Env, access: OutsideAccess, raw: Array<{ creator: { id: string } }>, shown: object[]): Promise<void> {
+  if (access.agent !== true || raw.length === 0) return;
+  const info = await workspace(env).partnerSenders(access, raw.map(({ creator }) => creator.id));
+  raw.forEach(({ creator }, index) => Object.assign(shown[index]!, { sender_id: creator.id, from_owner: info.get(creator.id)?.fromOwner ?? false, is_partner: info.get(creator.id)?.isPartner ?? false }));
+}
+
 const NOT_YOURS = "That isn't a thread your owner tagged you in. Its id is the `thread` an event told you of.";
 
 /** The path of message `messageId` in room `roomId`, as the web app opens it. */

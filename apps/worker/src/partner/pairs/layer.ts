@@ -26,6 +26,8 @@ export interface PairsHost {
   makeRoom(room: SharedRoom, creatorId: UserId, memberIds: UserId[]): Promise<void>;
   /** Whether `text` has a word Blocked words keeps out. */
   blockedWord(text: string): Promise<boolean>;
+  /** Takes `userId` out of the DM `roomId` by their own choice, telling them. */
+  leaveDirect(roomId: string, userId: UserId): Promise<void>;
   /** Has the Workspace's alarm run at `time` (milliseconds), where a failed sync is tried again. */
   wakeAt(time: number): Promise<void>;
 }
@@ -103,14 +105,28 @@ export class PairsLayer {
     }
   }
 
-  /** Whether `agentId` could be in the pairs it is picked for, with `extra` too: no two partners who share no room are in them together. */
-  private async compatible(agentId: UserId, extra: string | null): Promise<boolean> {
-    const pairs = await this.store.pairsPickedFor(agentId);
-    const rooms = new Set(pairs.map((pair) => pair.peopleRoomId));
-    if (extra !== null) rooms.add(extra);
+  /**
+   * Whether an agent could be in the pairs whose People rooms are `rooms`: no two partners who share no room
+   * are in them together, and when it is in more than one pair, either none has a partner or every one has
+   * exactly the same partners (a partner's pair and an internal-only one on one agent would mix them).
+   */
+  private async roomsCompatible(rooms: ReadonlySet<string>): Promise<boolean> {
     const everyone = new Set<UserId>();
-    for (const room of rooms) for (const id of await this.store.peopleIn(room)) everyone.add(id);
+    const partnerSets = new Set<string>();
+    for (const room of rooms) {
+      const people = await this.store.peopleIn(room, false);
+      for (const id of people) everyone.add(id);
+      partnerSets.add(JSON.stringify(people.filter((id) => this.host.wall.isPartner(id)).toSorted()));
+    }
+    if (rooms.size > 1 && partnerSets.size > 1) return false;
     return !(await this.host.wall.refusesMembers(true, null, [...everyone]));
+  }
+
+  /** Whether `agentId` could be in the pairs it is picked for, with `extra` too. */
+  private async compatible(agentId: UserId, extra: string | null): Promise<boolean> {
+    const rooms = new Set((await this.store.pairsPickedFor(agentId)).map((pair) => pair.peopleRoomId));
+    if (extra !== null) rooms.add(extra);
+    return this.roomsCompatible(rooms);
   }
 
   /** The agents picked for the pair that may be in it now: owned by someone in its People room, and compatible with the rest of their pairs. */
@@ -131,6 +147,26 @@ export class PairsLayer {
       const room = await this.store.roomOf(roomId);
       if (room) await this.host.changeMembers(room, { addedIds: [], removedIds: [agentId] });
     }
+    // Its DMs are only the one with its owner: no group, no one else's.
+    const owner = await this.store.ownerOf(agentId);
+    if (owner !== null) for (const roomId of await this.store.strayDirects(agentId, owner)) await this.host.leaveDirect(roomId, agentId);
+  }
+
+  /**
+   * Whether putting `ids` in room `roomId` (null for one not made yet) is refused: an agent picked for a pair
+   * is in its pairs' rooms and nowhere else, whoever asks.
+   */
+  async refusesAgents(roomId: string | null, ids: readonly UserId[]): Promise<boolean> {
+    for (const agentId of await this.store.pickedAmong(ids)) if (roomId === null || !(await this.store.pairRoomsOf(agentId)).includes(roomId)) return true;
+    return false;
+  }
+
+  /** The people of `people` a DM started by `starterId` may hold: a picked agent only 1:1 with its owner. */
+  async directMembers<T extends { id: UserId }>(starterId: UserId, people: T[]): Promise<T[]> {
+    const picked = await this.store.pickedAmong(people.map(({ id }) => id));
+    if (picked.size === 0) return people;
+    const owners = await this.store.ownersOf([...picked]);
+    return people.filter(({ id }) => !picked.has(id) || (people.length === 1 && owners.get(id) === starterId));
   }
 
   /**
@@ -153,10 +189,12 @@ export class PairsLayer {
   private async syncNow(roomId: string): Promise<void> {
     const where = await this.store.byRoom(roomId);
     if (!where) return;
-    const people = await this.store.peopleIn(where.peopleRoomId);
-    const agents = await this.wantedAgents(where.pairId, people);
-    const wanted = new Set([...people, ...agents]);
+    const everyone = await this.store.peopleIn(where.peopleRoomId);
+    const humans = await this.store.peopleIn(where.peopleRoomId, false);
+    const agents = await this.wantedAgents(where.pairId, humans);
     for (const room of [where.peopleRoomId, where.agentsRoomId]) {
+      // A bot of the People room stays there, and is not mirrored into the Agents tab.
+      const wanted = new Set([...(room === where.peopleRoomId ? everyone : humans), ...agents]);
       const shared = await this.store.roomOf(room);
       if (shared?.kind !== "closed") continue;
       const have = new Set(await this.store.membersOf(room));
@@ -179,7 +217,10 @@ export class PairsLayer {
     const now = Date.now();
     if (!force && now - this.repairedAt < REPAIR_EVERY_MS) return;
     this.repairedAt = now;
-    for (const pair of await this.store.all()) await this.syncNow(pair.peopleRoomId).catch((error) => console.error("Could not repair a pair's rooms", error instanceof Error ? error.name : ""));
+    const pairs = await this.store.all();
+    for (const pair of pairs) await this.syncNow(pair.peopleRoomId).catch((error) => console.error("Could not repair a pair's rooms", error instanceof Error ? error.name : ""));
+    // While there are pairs, the alarm comes back to do this again.
+    if (pairs.length > 0) await this.host.wakeAt(Date.now() + REPAIR_EVERY_MS).catch(() => undefined);
   }
 
   /** Whether the room is in a pair, which can't then be deleted or opened to everyone. */
@@ -228,7 +269,7 @@ export class PairsLayer {
         if (!(await this.store.isMember(call.roomId, user.id)) || !(await this.people()).has(call.roomId)) return refused("not found");
         const now = new Date().toISOString();
         if (call.op === "follows") return { ok: true, follows: await this.store.followsIn(call.roomId, call.threadId, now) };
-        if (call.op === "follow-mode") return { ok: true, updated: await this.store.setEveryone(call.roomId, call.threadId, call.everyone, administrator ? null : user.id) };
+        if (call.op === "follow-mode") return { ok: true, updated: await this.store.setEveryone(call.roomId, call.threadId, call.everyone, user.id) };
         return { ok: true, stopped: await this.store.stop(call.roomId, call.threadId, user.id, now, administrator ? {} : { ownerId: user.id }) };
       }
     }
@@ -244,7 +285,9 @@ export class PairsLayer {
     for (const agentId of call.agentIds) {
       const owner = await this.store.ownerOf(agentId);
       if (owner === null || !people.includes(owner)) return refused("agent refused");
-      if (!(await this.compatibleWith(agentId, people))) return refused("agent refused");
+      // As a pair of these people would be: a room of its own, which the others are compared with.
+      const rooms = new Set((await this.store.pairsPickedFor(agentId)).map((pair) => pair.peopleRoomId));
+      if (!(await this.roomsCompatibleWith(rooms, people))) return refused("agent refused");
     }
     const peopleRoom: SharedRoom = { id: sortableId(), kind: "closed", name: call.name, icon: null };
     const agentsRoom: SharedRoom = { id: sortableId(), kind: "closed", name: `${call.name}${AGENTS_SUFFIX}`, icon: null };
@@ -261,10 +304,12 @@ export class PairsLayer {
     return { ok: true, pair: { id: agentsRoom.id, name: peopleRoom.name, peopleRoomId: peopleRoom.id, agentsRoomId: agentsRoom.id } };
   }
 
-  /** Whether `agentId` could be picked for a pair whose people are `people`, as `compatible` asks for one that exists. */
-  private async compatibleWith(agentId: UserId, people: readonly UserId[]): Promise<boolean> {
+  /** As `roomsCompatible`, for a pair not made yet whose people are `people`. */
+  private async roomsCompatibleWith(rooms: ReadonlySet<string>, people: readonly UserId[]): Promise<boolean> {
+    const partners = (ids: readonly UserId[]) => JSON.stringify(ids.filter((id) => this.host.wall.isPartner(id)).toSorted());
+    for (const room of rooms) if (partners(await this.store.peopleIn(room, false)) !== partners(people)) return false;
     const everyone = new Set<UserId>(people);
-    for (const pair of await this.store.pairsPickedFor(agentId)) for (const id of await this.store.peopleIn(pair.peopleRoomId)) everyone.add(id);
+    for (const room of rooms) for (const id of await this.store.peopleIn(room, false)) everyone.add(id);
     return !(await this.host.wall.refusesMembers(true, null, [...everyone]));
   }
 
@@ -282,6 +327,11 @@ export class PairsLayer {
     }
     await this.syncNow(pair.peopleRoomId);
     return { ok: true, picked: call.picked };
+  }
+
+  /** Who wrote each message, as the agent `agentId` needs to know it: whether it is its owner, and whether a partner. */
+  senders(agentId: UserId, ids: readonly UserId[]) {
+    return this.store.senderInfo(agentId, ids);
   }
 
   /** Answers `call` from the agent `agentId`, whose app the Worker has checked. */
