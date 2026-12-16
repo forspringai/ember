@@ -1925,8 +1925,8 @@ export class ChatRoom extends DurableObject<Env> {
     const ids = userIdsIn(markup);
     const roomIds = roomIdsIn(markup).filter(isRoomId);
     const [mentioned, mentionedRooms] = await Promise.all([
-      ids.length === 0 ? [] : workspace(this.env).mentionedPeople(ids),
-      roomIds.length === 0 ? [] : workspace(this.env).mentionedRooms(roomIds),
+      ids.length === 0 ? [] : workspace(this.env).mentionedPeople(ids, this.ctx.id.name ?? null),
+      roomIds.length === 0 ? [] : workspace(this.env).mentionedRooms(roomIds, this.ctx.id.name ?? null),
     ]);
     const people = new Map<UserId, User>(mentioned.map((person) => [person.id, person]));
     const rooms = new Map<RoomId, MentionRoom>(mentionedRooms.map((room) => [room.id, room]));

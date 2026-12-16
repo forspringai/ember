@@ -262,6 +262,8 @@ export interface DirectoryUser extends User {
   status: UserStatus;
   /** Their avatar, `/users/<token>/avatar?v=<version>`, whose address changes whenever they do, and @ember's with each release too. */
   avatarUrl: string;
+  /** For an account that belongs to a person, an AI app's, whom it belongs to, which is shown with it (partner layer). Left out for anyone else. */
+  owner?: { id: UserId; name: string };
   /**
    * Whether their avatar inverts its colors in dark mode, so a dark monochrome mark on transparent
    * stays visible on dark backgrounds. Left out when it doesn't.

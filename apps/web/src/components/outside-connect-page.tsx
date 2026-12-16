@@ -6,6 +6,7 @@ import { PRIMARY_BUTTON } from "@/components/field";
 import { Button } from "@/components/ui/button";
 import { useMounted } from "@/hooks/use-mounted";
 import { useTitle } from "@/hooks/use-title";
+import { ConnectAs, useConnectableAccounts } from "@/partner/connect-as";
 import { answerOutsideAsk, ApiError, describeOutsideAsk, isSignedOut } from "@/lib/api";
 import { loadPage } from "@/lib/page";
 import { rememberThisPage } from "@/lib/return-path";
@@ -51,6 +52,8 @@ export function OutsideConnectPage({ me, workspace }: Props) {
   const [answering, setAnswering] = useState(false);
   /** What the app asks for that you've chosen to leave out, which starts as your direct messages and private rooms, until you tick them. */
   const [without, setWithout] = useState<OutsideScope[]>(() => [...UNTICKED_OUTSIDE_SCOPES]);
+  const [connectAs, setConnectAs] = useState("");
+  const accounts = useConnectableAccounts(asked !== null);
   const mounted = useMounted();
   useTitle("Connect an AI app");
 
@@ -68,7 +71,7 @@ export function OutsideConnectPage({ me, workspace }: Props) {
     setAnswering(true);
     // Its boxes, which say nothing once you don't allow it: those you left clear, and those you ticked.
     const boxes = allow ? optional : [];
-    answerOutsideAsk(ask, allow, boxes.filter((scope) => without.includes(scope)), boxes.filter((scope) => !without.includes(scope))).then(
+    answerOutsideAsk(ask, allow, boxes.filter((scope) => without.includes(scope)), boxes.filter((scope) => !without.includes(scope)), connectAs || undefined).then(
       // The app's page takes this one's place, so Back doesn't come back to a request that's answered.
       (redirectTo) => loadPage(redirectTo),
       (error: unknown) => {
@@ -101,6 +104,7 @@ export function OutsideConnectPage({ me, workspace }: Props) {
             It would act as you, {me.name}.
           </AuthHeading>
           <div className="flex flex-col gap-5">
+            <ConnectAs accounts={accounts} me={me.name} value={connectAs} disabled={answering} onChange={setConnectAs} />
             <div>
               <p className="mb-2 font-medium">It will be able to:</p>
               <ul className="list-disc ps-5">

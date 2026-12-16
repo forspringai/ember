@@ -215,6 +215,7 @@ import { health, isUpPath, up } from "./health";
 import { forgetHangRelay, forgetHangs, saveHangRelay, saveHangs } from "./hangs/settings";
 import { finishSsoSignIn, forgetSso, saveSso, ssoBackchannelLogout, ssoConnectionFor, ssoRefusal, startSsoSignIn } from "./sso";
 import { invite, lookUpEmailLink, resendInvitation, revokeInvitation } from "./invitations";
+import { partnerAction } from "./partner/routes";
 import { askForEmailLink, emailSignUpPage, invitationPage, join, joinCodeOf, joinPage, joinWithEmailLink, signUp, signUpPage } from "./join";
 import { checkResendApiKey } from "./mail";
 import { manifest, manifestFormatOf } from "./manifest";
@@ -1828,6 +1829,8 @@ async function connectToRoom(request: Request, env: Env, roomId: RoomId, hang = 
 
 /** What answers an API request, if one of the API's routes takes it. */
 function apiAction(request: Request, env: Env, pathname: string): (() => Response | Promise<Response>) | null {
+  const partner = partnerAction(request, env, pathname);
+  if (partner) return partner;
   if (pathname === "/api/bootstrap" && request.method === "GET") return () => bootstrap(request, env);
   if (pathname === "/api/first_run" && request.method === "POST") return () => firstRun(request, env);
   if (pathname === "/api/first_run/check" && request.method === "POST") return () => checkSetup(request, env);
