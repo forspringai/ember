@@ -92,7 +92,7 @@ describe("membership follows the People room", () => {
 
   it("puts a member who leaves the People room by their own choice out of the Agents tab too", async () => {
     const { bea, alpha, beaAgent } = w;
-    expect((await api(`/api/rooms/${alpha.peopleRoomId}/membership`, { method: "DELETE", headers: as(bea) })).status).toBe(200);
+    expect((await api(`/api/rooms/${alpha.peopleRoomId}/membership`, { method: "DELETE", headers: as(bea) })).status).toBe(204);
     for (const room of [alpha.peopleRoomId, alpha.agentsRoomId]) {
       expect(await isIn(bea.user.id, room)).toBe(false);
       expect(await isIn(beaAgent.agent.user.id, room)).toBe(false);
