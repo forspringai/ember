@@ -968,8 +968,11 @@ describe("Group DMs and DM names", () => {
     const owned: DirectoryUser = { ...agent("u10", "Ada's Agent"), role: "member", owner: { id: ada!.id, name: "Ada" } };
     renderSidebar({ rooms: [direct("d1", [ada!, owned], false, at(2)), direct("d2", [ada!, grace!], false, at(1))] }, EMBER, [owned]);
     const [withOwned, withPerson] = directRows();
-    expect(within(withOwned!).getByRole("img", { name: "agent of Ada" })).toBeInTheDocument();
-    expect(within(withPerson!).queryByRole("img", { name: /^agent of/ })).toBeNull();
+    // On a second line under the name, so it's never cut; a person's row has no second line.
+    const line = withOwned!.querySelector("[data-agent-of-line]");
+    expect(line).toHaveTextContent("agent of Ada");
+    expect(line!.previousElementSibling).toHaveClass("truncate");
+    expect(withPerson!.querySelector("[data-agent-of-line]")).toBeNull();
   });
 });
 
