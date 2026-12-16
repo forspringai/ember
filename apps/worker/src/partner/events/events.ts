@@ -120,12 +120,16 @@ export class PartnerEvents {
    * the message's path: the caller logs.
    */
   async record(roomId: string, events: RoomEvent[]): Promise<boolean> {
+    const messages = events.filter((event) => (event.kind === "message" || event.kind === "reply") && event.message);
+    if (messages.length === 0 || !(await this.store.anyConnection())) return false;
     const room = await this.store.roomOf(roomId);
     if (!room) return false;
     const made: NewEvent[] = [];
-    for (const event of events) {
-      if ((event.kind !== "message" && event.kind !== "reply") || !event.message) continue;
-      const senderName = (await this.store.userName(event.userId)) ?? "";
+    const names = new Map<string, string>();
+    for (const event of messages) {
+      if (!event.message) continue;
+      if (!names.has(event.userId)) names.set(event.userId, (await this.store.userName(event.userId)) ?? "");
+      const senderName = names.get(event.userId)!;
       const message: EventMessage = {
         roomId,
         roomKind: room.kind,

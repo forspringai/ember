@@ -94,6 +94,11 @@ export class EventStore {
     return row ?? null;
   }
 
+  /** Whether any AI app is connected at all: with none, nothing is kept for anyone, and a message costs this one query. */
+  async anyConnection(): Promise<boolean> {
+    return (await this.db.all(`SELECT 1 FROM outside_connections WHERE access_digest IS NOT NULL LIMIT 1`)).length > 0;
+  }
+
   async userName(userId: string): Promise<string | null> {
     const [row] = await this.db.all<{ name: string }>(`SELECT name FROM users WHERE id = ?`, userId);
     return row?.name ?? null;
