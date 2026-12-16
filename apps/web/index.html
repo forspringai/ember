@@ -10,8 +10,8 @@
     <!-- What lets browsers install Ember as an app. The script below matches the theme color to the
          page's appearance at once. mobile-web-app-capable is there beside Apple's, since Chrome warns
          on every page that has only Apple's. -->
-    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#f3f1ec" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#1f1e1c" media="(prefers-color-scheme: dark)" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
     <link rel="manifest" href="/webmanifest.json" />
@@ -43,7 +43,7 @@
         html.style.colorScheme = dark ? "dark" : "light";
         // THEME_NAMES, but Basic, which has none.
         var themes = ["ember", "lagoon", "lilac", "moss", "aurora", "graphite", "deep-sea", "dusk", "neon", "sand"];
-        var colors = ["#ffffff", "#171717"];
+        var colors = ["#f3f1ec", "#1f1e1c"];
         if (theme && themes.indexOf(theme.theme) >= 0 && Array.isArray(theme.colors) && theme.colors.length === 2) {
           html.setAttribute("data-theme", theme.theme);
           colors = theme.colors;

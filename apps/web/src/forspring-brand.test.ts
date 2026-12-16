@@ -20,5 +20,7 @@ describe("Forspring Agent Chat branding", () => {
       expect(existsSync(resolve(web, "public", href.slice(1))), `${href} is missing from apps/web/public/brand`).toBe(true);
     }
     expect(html).not.toContain("/logos/app-icon");
+    expect(existsSync(resolve(web, "public/brand/maskable-512.png")), "the manifest's maskable icon is missing").toBe(true);
+    expect(html).toContain('content="#f3f1ec"');
   });
 });

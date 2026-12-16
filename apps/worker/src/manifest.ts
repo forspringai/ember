@@ -1,4 +1,5 @@
 import type { Env } from "./env";
+import { brandManifest } from "./branding";
 import { ACCOUNT_NAME, workspace } from "./workspace";
 
 // The web app manifest, which lets browsers install Ember as an app: Campfire's
@@ -56,7 +57,7 @@ export async function manifest(env: Env, format: string): Promise<Response> {
   // It's answered only as JSON.
   if (format !== "" && format !== "json") return new Response(null, { status: 406 });
   const account = await workspace(env).account();
-  return new Response(JSON.stringify(webManifest(account?.name ?? ACCOUNT_NAME, account?.logo ?? null)), {
+  return new Response(JSON.stringify(brandManifest(webManifest(account?.name ?? ACCOUNT_NAME, account?.logo ?? null))), {
     // Revalidated every time, so an installed app finds a renamed workspace or a new logo.
     headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-cache" },
   });
