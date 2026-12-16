@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import type { PairView, PartnerPerson } from "@ember/protocol/partner";
 import { FIELD_INPUT, Field } from "@/components/field";
+import { cn } from "@/lib/utils";
 import { createPair, pairs as fetchPairs, partnerPeople, unlinkPair } from "./api";
 import { reloadPairs } from "./pairs";
 
@@ -84,8 +85,8 @@ export function PairsCard() {
         ))}
       </ul>
       <form onSubmit={make} className="flex flex-col gap-2">
-        <Field label="Name of the pair">
-          <input value={name} onChange={(event) => setName(event.target.value)} className={FIELD_INPUT} />
+        <Field id="pair_name" label="Name of the pair">
+          <input id="pair_name" value={name} disabled={busy} onChange={(event) => setName(event.target.value)} className={cn("w-full border", FIELD_INPUT)} />
         </Field>
         <fieldset className="flex flex-col gap-1">
           <legend className="text-sm font-medium">People in it</legend>
