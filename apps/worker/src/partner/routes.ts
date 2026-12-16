@@ -1,0 +1,76 @@
+import { parseOwnedAccountRequest, parsePartnerChange, parsePartnerInvitationRequest } from "@ember/protocol/partner";
+import { credentialsOf } from "../auth";
+import { jsonBodyOf } from "../bodies";
+import type { Env } from "../env";
+import { invite } from "../invitations";
+import { workspace } from "../workspace";
+import type { PartnerAnswer, PartnerCall } from "./layer";
+
+// The partner layer's HTTP routes (docs/forspring-layer.md), which the Worker's router asks once,
+// before its own: `/api/partner/...`. Each hands one call to the Workspace, which checks who's asking.
+
+const problem = (status: number, message: string) => Response.json({ error: message }, { status });
+const PRIVATE = { "Cache-Control": "no-store" };
+
+/** What each way a call can be refused says, and its status. */
+const REFUSALS: Record<Extract<PartnerAnswer, { ok: false }>["error"], [number, string]> = {
+  forbidden: [403, "Only administrators can do that"],
+  "not found": [404, "Not found"],
+  "own role": [403, "Administrators can't change their own role"],
+  bot: [403, "Bots can't be partners"],
+  "invite instead": [409, "Someone who is a member already can't be made a partner. Invite them as a partner instead"],
+  "name refused": [422, "That name can't be used"],
+  "not a person": [422, "That has to be a person with an account of their own"],
+};
+
+/** Makes `call` as whoever the request signs in, answering what the layer does. */
+async function ask(request: Request, env: Env, call: PartnerCall): Promise<Response> {
+  const credentials = await credentialsOf(request, env);
+  const answered = credentials && (await workspace(env).partnerCall(credentials, call));
+  if (!answered) return problem(401, "Not signed in");
+  if (!answered.ok) return problem(...REFUSALS[answered.error]);
+  const { ok: _, ...rest } = answered;
+  return Response.json(rest, { headers: PRIVATE });
+}
+
+/** `POST /api/partner/invitations`, `{ emailAddresses }`: invites the addresses as partners, as `POST /api/invitations` invites members. */
+async function invitePartners(request: Request, env: Env): Promise<Response> {
+  const given = parsePartnerInvitationRequest(await jsonBodyOf(request.clone()));
+  if (!given) return problem(422, "Give the email addresses to invite");
+  // Recorded first, so that no one can join as an ordinary member between the invitation and the record.
+  const recorded = await ask(request, env, { op: "invite", emailAddresses: given.emailAddresses });
+  return recorded.ok ? invite(request, env) : recorded;
+}
+
+/** Runs `then` with the path segment `segment` as text, or answers 404 for malformed percent-encoding, which names nobody. */
+function withSegment(segment: string, then: (text: string) => Promise<Response>): Promise<Response> {
+  try {
+    return then(decodeURIComponent(segment));
+  } catch {
+    return Promise.resolve(problem(404, "Not found"));
+  }
+}
+
+/** What answers a request to the partner layer, if it's one of its routes. */
+export function partnerAction(request: Request, env: Env, pathname: string): (() => Promise<Response>) | null {
+  if (pathname === "/api/partner/invitations" && request.method === "POST") return () => invitePartners(request, env);
+  if (pathname === "/api/partner/accounts" && request.method === "GET") return () => ask(request, env, { op: "accounts" });
+  if (pathname === "/api/partner/people" && request.method === "GET") return () => ask(request, env, { op: "people" });
+  if (pathname === "/api/partner/accounts" && request.method === "POST")
+    return async () => {
+      const given = parseOwnedAccountRequest(await jsonBodyOf(request));
+      return given ? ask(request, env, { op: "create-account", ...given }) : problem(422, "Give a name and the person it belongs to");
+    };
+  const connections = pathname.match(/^\/api\/partner\/accounts\/([^/]+)\/connections$/);
+  if (connections && request.method === "GET") return () => withSegment(connections[1]!, (accountId) => ask(request, env, { op: "connections", accountId }));
+  const connection = pathname.match(/^\/api\/partner\/accounts\/([^/]+)\/connections\/([^/]+)$/);
+  if (connection && request.method === "DELETE")
+    return () => withSegment(connection[1]!, (accountId) => withSegment(connection[2]!, (connectionId) => ask(request, env, { op: "disconnect", accountId, connectionId })));
+  const person = pathname.match(/^\/api\/partner\/people\/([^/]+)$/);
+  if (person && request.method === "PUT")
+    return async () => {
+      const given = parsePartnerChange(await jsonBodyOf(request));
+      return given ? withSegment(person[1]!, (userId) => ask(request, env, { op: "set-partner", userId, partner: given.partner })) : problem(422, "Say whether they're a partner");
+    };
+  return null;
+}

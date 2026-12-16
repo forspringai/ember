@@ -51,6 +51,7 @@ import { EmailSettings, sendsEmail } from "./email-settings";
 import { HangRelay, HangsSettings, HangSwitches, HangVideo } from "./hangs-settings";
 import { HangsSetup } from "./hangs-setup";
 import { InviteByEmail } from "./invite-by-email";
+import { PartnerCard } from "@/partner/partner-card";
 import { InviteLink } from "./invite-link";
 import { MemberfulSetup } from "./memberful-setup";
 import { OutsideAiSettings } from "./outside-ai-settings";
@@ -714,6 +715,7 @@ export function WorkspaceSettingsPage({
                   onInvitationsChanged={changeInvitations}
                   onFailed={onFailed}
                 />
+                <PartnerCard />
                 <TurnstileSettings
                   turnstile={settings.turnstile}
                   onSetUp={() => setSettingUpTurnstile(true)}

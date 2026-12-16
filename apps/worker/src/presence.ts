@@ -1,4 +1,5 @@
 import type { UserId, WorkspaceServerFrame } from "@ember/protocol";
+import type { Wall } from "./partner/wall";
 import { isViewing } from "./viewing";
 
 /**
@@ -77,7 +78,10 @@ export class Presence {
   /** The wait for the next frame, while one is due. */
   private gathering: ReturnType<typeof setTimeout> | null = null;
 
-  constructor(private readonly ctx: DurableObjectState) {}
+  constructor(
+    private readonly ctx: DurableObjectState,
+    private readonly wall?: Wall,
+  ) {}
 
   /**
    * Starts keeping the presence of `socket`, one of `userId`'s that has just been let in, in use until it
@@ -98,7 +102,7 @@ export class Presence {
     if (!presence) return;
     const told = this.lastTold();
     socket.serializeAttachment({ ...presence, active, listening: true, heardAt: now } satisfies SocketPresence);
-    if (!presence.listening) sendOn(socket, JSON.stringify({ type: "presence", active: [...told], away: [] } satisfies WorkspaceServerFrame));
+    if (!presence.listening) this.sendPresence(socket, presence.userId, { type: "presence", active: [...told], away: [] }, true);
     this.change(presence.userId);
   }
 
@@ -166,7 +170,21 @@ export class Presence {
     const ids = [...changed];
     const frame: WorkspaceServerFrame = { type: "presence", active: ids.filter((id) => now.has(id)), away: ids.filter((id) => !now.has(id)) };
     const data = JSON.stringify(frame);
-    for (const socket of this.ctx.getWebSockets()) if (socket.readyState === WebSocket.OPEN && presenceOf(socket)?.listening) sendOn(socket, data);
+    for (const socket of this.ctx.getWebSockets()) {
+      const listening = socket.readyState === WebSocket.OPEN ? presenceOf(socket) : null;
+      if (!listening?.listening) continue;
+      if (this.wall?.isPartner(listening.userId)) this.sendPresence(socket, listening.userId, frame);
+      else sendOn(socket, data);
+    }
+  }
+
+  /** Sends a walled tab (partner layer) `frame`, but for the people it shares no room with. */
+  private sendPresence(socket: WebSocket, userId: UserId, frame: Extract<WorkspaceServerFrame, { type: "presence" }>, always = false): void {
+    if (!this.wall?.isPartner(userId)) return sendOn(socket, JSON.stringify(frame));
+    void this.wall.sharing(userId).then((sharing) => {
+      const seen = { type: "presence" as const, active: frame.active.filter((id) => sharing.has(id)), away: frame.away.filter((id) => sharing.has(id)) };
+      if (always || seen.active.length > 0 || seen.away.length > 0) sendOn(socket, JSON.stringify(seen));
+    });
   }
 
   /** Notes on each of `userId`'s open sockets whether the tabs listening were told they're active, for `lastTold` to read back. */
