@@ -6426,7 +6426,7 @@ export class Workspace extends DurableObject<Env> {
       if (!found.canAdminister) return "forbidden";
       // Opening a room takes in everyone, which no room with a partner in it may (partner layer).
       if (changes.kind === "open" && found.room.kind !== "open" && (await this.wall.hasPartnerMember(roomId))) return "forbidden";
-      if (changes.memberIds && (await this.wall.refusesMembers(await this.store.isAdministrator(user.id), roomId, changes.memberIds))) return "forbidden";
+      if (changes.kind === "closed" && (await this.wall.refusesMembers(await this.store.isAdministrator(user.id), roomId, changes.memberIds))) return "forbidden";
       const allowed = found.room.huddles !== false;
       const mentionsAllowed = found.room.channelMentions !== false;
       // Switches sent as they are turn nothing on or off, which anyone who can change the room may send.
