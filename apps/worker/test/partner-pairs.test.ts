@@ -3,7 +3,7 @@ import { setEventPolicy } from "../src/partner/events/policy";
 import { as } from "./partner-support";
 import { called, eventsAfter, eventsOnceCaughtUp, isIn, makePair, membersOf, mention, startAt, world, write } from "./partner-pairs-support";
 import { rpc } from "./partner-events-support";
-import { agentWithApp } from "./partner-events-support";
+import { agentWithApp, connectApp } from "./partner-events-support";
 import { api, freshDeploy, origin, roomSql, workspaceSql } from "./support";
 
 // Paired rooms (docs/forspring-layer.md): a People room with its Agents tab, whose membership follows the
@@ -360,6 +360,10 @@ describe("handing a job to the Agents tab", () => {
     const reader = await agentWithApp(w.ada, pat, "Pat Reader", "read private");
     expect(await names(reader.app)).not.toContain("post_result");
     expect(await names(reader.app)).not.toContain("stop_following");
+    // Nor to a person's own connection: they are for agents.
+    const own = await connectApp(pat, "read write private");
+    expect(await names(own)).toEqual(expect.arrayContaining(["send_message"]));
+    expect(await names(own)).not.toContain("post_result");
   });
 });
 

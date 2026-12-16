@@ -104,9 +104,9 @@ const TOOLS: Tool[] = [
   },
 ];
 
-/** Gives `server` the pair tools, if the connection may write (they change what people see, as send_message does). */
+/** Gives `server` the pair tools, if it is an agent's connection and may write (they change what people see, as send_message does). */
 export function registerPairTools(server: McpServer, env: Env, access: OutsideAccess): void {
-  if (!access.scopes.includes("write")) return;
+  if (access.agent !== true || !access.scopes.includes("write")) return;
   for (const { name, title, description, takes, required, run } of TOOLS) {
     const inputSchema = fromJsonSchema({ type: "object" as const, properties: takes, required, additionalProperties: false });
     server.registerTool(name, { title, description, inputSchema, annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false } }, async (given) => {

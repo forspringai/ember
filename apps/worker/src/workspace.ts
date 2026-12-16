@@ -323,6 +323,8 @@ export interface OutsideAccess {
   scopes: OutsideScope[];
   /** The address the app said it connects to, which is the only one its tokens are good at, or null when it didn't say. */
   resource: string | null;
+  /** Whether it's connected as an account that belongs to a person, an agent, which has the paired rooms' tools (partner pairs). */
+  agent?: true;
 }
 
 /** As whom an AI app acts, and what it's allowed, which say which rooms it reaches. */
@@ -2044,7 +2046,8 @@ export class Workspace extends DurableObject<Env> {
     const connection = await this.outside.byAccess(accessDigest, new Date(now).toISOString());
     if (!connection) return null;
     if (connection.usedAt === null || Date.parse(connection.usedAt) <= now - OUTSIDE_USED_EVERY_MS) await this.outside.touch(connection.id, new Date(now).toISOString());
-    return { connectionId: connection.id, userId: connection.userId, clientId: connection.clientId, scopes: outsideScopesOf(connection.scope), resource: connection.resource };
+    const agent = this.wall.ownedAmong([connection.userId]).length > 0;
+    return { connectionId: connection.id, userId: connection.userId, clientId: connection.clientId, scopes: outsideScopesOf(connection.scope), resource: connection.resource, ...(agent && { agent: true as const }) };
   }
 
   /** The AI apps connected as the person `userId`, newest first, as their profile lists them, or null when none can be: while outside AI is off for `account`, or for a `guest`. */

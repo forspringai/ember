@@ -123,7 +123,8 @@ tripwire test (`apps/worker/test/forspring-layer.test.ts`) has one test per row 
 | | methods `pairChangeMembers`, `pairMakeRoom`, `partnerAgentCall` | New: what the pairs lend the layer (membership change without the lock the callers hold, making a room), and the agent's own calls through the MCP tools |
 | `apps/worker/src/partner/layer.ts` | `PartnerCall`, `PartnerAnswer`, `LayerContext`, `answer`, `create-account` | Pair calls go to `context.pairs`; an agent made later joins its owner's pairs |
 | `apps/worker/src/partner/routes.ts` | `partnerAction`, `REFUSALS` | `/api/partner/pairs`, `/api/partner/follows/<room>/<thread>` |
-| `apps/worker/src/outside/tools.ts` | `registerTools`, last line | `registerPairTools`: `stop_following` and `post_result`, for a connection that may write |
+| `apps/worker/src/outside/tools.ts` | `registerTools`, last line | `registerPairTools`: `stop_following` and `post_result`, for an agent's connection that may write |
+| `apps/worker/src/workspace.ts` | `OutsideAccess.agent`, `outsideAccess` | Says a connection is of an agent (an account that belongs to a person), which has the pair tools |
 | `apps/worker/src/partner/events/{policy,events,store,types,schemas}.ts` | `EventPolicy.eventDetails`; `record`; `NewEvent.followed`; `occurrenceOf` | MCP Events carries which recipients follow a thread (`data.followed`) and the pair of a hand-off |
 | `apps/worker/test/storage.test.ts` | `MIGRATED_TABLES` | Lists `partner_pairs` and `partner_agent_follows` |
 | `apps/web/src/components/workspace/room-header.tsx` | `RoomHeader`, after the name | `<PairTabs>`: People and Agents |
@@ -239,7 +240,7 @@ opened to everyone until the pair is unlinked (`DELETE /api/partner/pairs/<id>`;
   `post_result(thread, text, agents_thread_link)` posts into the People thread as the agent, ending with a
   link "posted from the Agents tab" to the Agents thread it names (a link to this site or the id of the
   thread's first message). Only for a thread its owner tagged it in; both tabs must be reached by the
-  connection, and the Agents thread must exist. Both new tools need the `write` scope.
+  connection, and the Agents thread must exist. Both new tools are for an agent's connection (an account that belongs to a person), and need the `write` scope.
 - **Not synced:** membership changes that don't go through room settings (a ban, a deactivation, a deleted account) don't run `sync`; the person's agents stop being answered at once all the same (`outside/store.ts` asks the owner's status), and an administrator takes the person out of the People room, which takes them and their agents out of both.
 - **Not enforced by the layer:** Ember's mention chip still shows when someone tags an agent that isn't theirs
   (Ember reads the mentions of a message without knowing who wrote it, `readBody`); no event is made. An
