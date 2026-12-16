@@ -466,7 +466,12 @@ describe("the work a run does", () => {
       return new Response("ok");
     };
     await workspaceSql("UPDATE partner_event_subscriptions SET next_attempt_at = NULL");
-    await kick();
+    // One run, asked for directly with the alarm cleared, so no other run sends beside it.
+    const next = await runInDurableObject(workspaceStub(), async (workspace: unknown, state: DurableObjectState) => {
+      await state.storage.deleteAlarm();
+      return (workspace as { eventsLayer: { deliverDue(): Promise<number | null> } }).eventsLayer.deliverDue();
+    });
+    expect(next).not.toBeNull();
     // Each answer takes 400 ms, so a second one could not have been answered yet.
     expect(answered).toBe(1);
     const [row] = await subs();
