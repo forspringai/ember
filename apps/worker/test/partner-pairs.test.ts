@@ -581,3 +581,137 @@ describe("what the layer keeps tidy", () => {
     expect(answer.text).toContain("has to be a link");
   });
 });
+
+describe("keeping a picked agent to its pairs", () => {
+  const dmMembers = async (userId: string) =>
+    ((await workspaceSql("SELECT rooms.id AS id, (SELECT count(*) FROM memberships AS m WHERE m.room_id = rooms.id) AS n FROM rooms JOIN memberships ON memberships.room_id = rooms.id WHERE rooms.kind = 'direct' AND memberships.user_id = ?", userId)) as Array<{ id: string; n: number }>).map(({ n }) => n).toSorted();
+
+  it("lets a picked agent hold a DM only 1:1 with its owner: no one else's, no group", async () => {
+    const { ada, bea, pat, patAgent } = w;
+    const start = (who: typeof ada, ...ids: string[]) => asked(who, "POST", "/api/directs", { userIds: ids });
+    // Bea (and Ada) naming it get a DM without it, and a group with its owner has no agent in it.
+    const beas = await start(bea, patAgent.agent.user.id);
+    expect(beas.json.room.members.map((m: { name: string }) => m.name)).toEqual(["Bea Member"]);
+    const group = await start(bea, pat.user.id, patAgent.agent.user.id);
+    expect(group.json.room.members.map((m: { name: string }) => m.name).toSorted()).toEqual(["Bea Member", "Pat Partner"]);
+    const mine = await start(pat, patAgent.agent.user.id);
+    expect(mine.json.room.members.map((m: { name: string }) => m.name).toSorted()).toEqual(["Pat Agent", "Pat Partner"]);
+    expect(ada.user.id).toBeTruthy();
+  });
+
+  it("takes an agent out of the DMs it was in when it is picked, but for its 1:1 with its owner", async () => {
+    const { ada, bea, pat, alpha } = w;
+    const made = await asked(ada, "POST", "/api/partner/accounts", { name: "Pat Second", ownerId: pat.user.id });
+    const second = made.json.account.id as string;
+    const group = await asked(bea, "POST", "/api/directs", { userIds: [pat.user.id, second] });
+    const own = await asked(pat, "POST", "/api/directs", { userIds: [second] });
+    expect(group.json.room.members).toHaveLength(3);
+    expect(await dmMembers(second)).toEqual([2, 3]);
+    expect((await asked(pat, "PUT", `/api/partner/pairs/${alpha.id}/agents/${second}`, { picked: true })).status).toBe(200);
+    expect(await dmMembers(second)).toEqual([2]);
+    expect(own.json.room.members).toHaveLength(2);
+  });
+
+  it("refuses to put a picked agent in any room that is not its pairs': a new room, a room's people, a room's settings", async () => {
+    const { ada, bea, patAgent, beaAgent } = w;
+    expect((await asked(ada, "POST", "/api/rooms", { kind: "closed", name: "Elsewhere", memberIds: [ada.user.id, patAgent.agent.user.id] })).status).toBe(403);
+    const room = await asked(ada, "POST", "/api/rooms", { kind: "closed", name: "Internal", memberIds: [ada.user.id, bea.user.id] });
+    expect(room.status).toBe(201);
+    const id = room.json.room.id as string;
+    expect((await asked(ada, "PATCH", `/api/rooms/${id}/members`, { addedIds: [beaAgent.agent.user.id] })).status).toBe(403);
+    expect((await asked(ada, "PATCH", `/api/rooms/${id}`, { kind: "closed", memberIds: [ada.user.id, beaAgent.agent.user.id] })).status).toBe(403);
+    expect(await isIn(beaAgent.agent.user.id, id)).toBe(false);
+  });
+
+  it("keeps a picked agent's picked rooms when its owner stops being a partner", async () => {
+    const { ada, pat, patAgent } = w;
+    expect((await asked(ada, "PUT", `/api/partner/people/${pat.user.id}`, { partner: false })).status).toBe(200);
+    expect(await workspaceSql("SELECT rooms_picked FROM users WHERE id = ?", patAgent.agent.user.id)).toEqual([{ rooms_picked: 1 }]);
+  });
+
+  it("schedules its own repair while pairs exist", async () => {
+    await runInDurableObject(workspaceStub(), async (instance: unknown) => {
+      const object = instance as any;
+      const wake = vi.fn(async () => undefined);
+      object.pairs.host.wakeAt = wake;
+      await object.pairs.repair(true);
+      expect(wake).toHaveBeenCalledTimes(1);
+      expect((wake.mock.calls[0] as unknown as [number])[0]).toBeGreaterThan(Date.now() + 5 * 60_000);
+    });
+  });
+});
+
+describe("an agent in more than one pair", () => {
+  it("is allowed only when every pair has the same partner: a partner pair and an internal one is refused", async () => {
+    const { ada, bea, pat, cos, patAgent } = w;
+    const again = await asked(ada, "POST", "/api/partner/pairs", { name: "Alpha again", memberIds: [ada.user.id, pat.user.id], agentIds: [] });
+    const internal = await asked(ada, "POST", "/api/partner/pairs", { name: "Internal", memberIds: [ada.user.id, bea.user.id], agentIds: [] });
+    expect([again.status, internal.status]).toEqual([200, 200]);
+    // Same partner in both: fine.
+    expect((await pick(ada, again.json.pair, cos)).status).toBe(200);
+    expect((await pick(pat, again.json.pair, patAgent)).status).toBe(200);
+    // A partner's pair and an internal-only one: refused, either way round.
+    expect((await pick(ada, internal.json.pair, cos)).status).toBe(409);
+    const [internalOnly] = [await asked(ada, "POST", "/api/partner/pairs", { name: "Solo internal", memberIds: [ada.user.id], agentIds: [w.cos.agent.user.id] })];
+    expect(internalOnly.status).toBe(409);
+  });
+});
+
+describe("what an agent's read tools say of who wrote each message", () => {
+  it("gives an agent's connection the sender's id, whether it is its owner, and whether they are a partner, and a person's own connection nothing extra", async () => {
+    const { ada, pat, cos, alpha } = w;
+    const root = await write(pat, alpha.peopleRoomId, "a partner's text");
+    await write(ada, alpha.peopleRoomId, "the owner's text", root.id);
+    const thread = JSON.parse((await called(cos.app, "read_thread", { room_id: alpha.peopleRoomId, message_id: root.id })).text) as { message: Record<string, unknown>; replies: Array<Record<string, unknown>> };
+    expect(thread.message).toMatchObject({ sender_id: pat.user.id, from_owner: false, is_partner: true });
+    expect(thread.replies[0]).toMatchObject({ sender_id: ada.user.id, from_owner: true, is_partner: false });
+    const room = JSON.parse((await called(cos.app, "read_room", { room_id: alpha.peopleRoomId })).text) as { messages: Array<Record<string, unknown>> };
+    expect(room.messages.every((m) => "from_owner" in m && "is_partner" in m)).toBe(true);
+    const found = JSON.parse((await called(cos.app, "search_messages", { words: "text" })).text) as { matches: Array<Record<string, unknown>> };
+    for (const match of found.matches) expect(match).toHaveProperty("sender_id");
+    const own = await connectApp(ada, "read write private");
+    const plain = JSON.parse((await called(own, "read_thread", { room_id: alpha.peopleRoomId, message_id: root.id })).text) as { message: Record<string, unknown> };
+    expect(plain.message).not.toHaveProperty("from_owner");
+  });
+});
+
+describe("follow modes and limits, tidied", () => {
+  it("lets only a thread's owner set everyone, never an administrator for another's agent, and resets it to owner-only on stop and re-tag", async () => {
+    const { ada, pat, patAgent, alpha } = w;
+    const root = await write(pat, alpha.peopleRoomId, "thread");
+    await write(pat, alpha.peopleRoomId, `${mention(patAgent.agent.user)} look`, root.id);
+    await vi.waitFor(async () => expect(await workspaceSql("SELECT count(*) AS n FROM partner_agent_follows")).toEqual([{ n: 1 }]));
+    const path = `/api/partner/follows/${alpha.peopleRoomId}/${root.id}`;
+    expect((await asked(ada, "PUT", path, { everyone: true })).json).toEqual({ updated: 0 });
+    expect((await asked(pat, "PUT", path, { everyone: true })).json).toEqual({ updated: 1 });
+    await asked(pat, "DELETE", path);
+    await write(pat, alpha.peopleRoomId, `${mention(patAgent.agent.user)} again`, root.id);
+    await vi.waitFor(async () => expect(await workspaceSql("SELECT following, everyone FROM partner_agent_follows")).toEqual([{ following: 1, everyone: 0 }]));
+  });
+
+  it("does not mirror a bot of the People room into the Agents tab", async () => {
+    const { alpha } = w;
+    const botId = `bot-${crypto.randomUUID()}`;
+    await workspaceSql("INSERT INTO users (id, name, role, created_at, updated_at) VALUES (?, 'Pair Bot', 2, 'now', 'now')", botId);
+    await workspaceSql("INSERT INTO memberships (room_id, user_id, created_at, updated_at) VALUES (?, ?, 'now', 'now')", alpha.peopleRoomId, botId);
+    await runInDurableObject(workspaceStub(), async (instance: unknown) => {
+      await (instance as any).pairs.repair(true);
+    });
+    expect(await isIn(botId, alpha.peopleRoomId)).toBe(true);
+    expect(await isIn(botId, alpha.agentsRoomId)).toBe(false);
+  });
+
+  it("limits how many agent messages in one thread of the Agents tab wake an agent", async () => {
+    const { cos, patAgent, alpha } = w;
+    await runInDurableObject(workspaceStub(), async (instance: unknown) => {
+      (instance as any).eventsLayer.agentThreadBudget = new FixedWindowLimit(2, 60_000);
+    });
+    const pair = { pair: alpha.agentsRoomId };
+    const cursor = await startAt(patAgent.app, "agents.message", pair);
+    const top = JSON.parse((await called(cos.app, "send_message", { room_id: alpha.agentsRoomId, text: "start" })).text) as { message: { id: string } };
+    for (let n = 1; n <= 4; n++) await called(cos.app, "send_message", { room_id: alpha.agentsRoomId, text: `reply ${n}`, thread_id: top.message.id });
+    await called(cos.app, "send_message", { room_id: alpha.agentsRoomId, text: "fence" });
+    const { events } = await eventsAfter(patAgent.app, "agents.message", cursor, 4, pair);
+    expect(events.map(({ data }) => data.preview)).toEqual(["start", "reply 1", "reply 2", "fence"]);
+  });
+});
