@@ -197,7 +197,7 @@ describe("Workspace logo", () => {
     const account = await uploadBlackHole(ada);
     expect(await socket.next()).toEqual({ type: "account.updated", account });
     const manifest = (await (await api("/webmanifest.json")).json()) as { icons: Array<{ src: string }> };
-    expect(manifest.icons.map(({ src }) => src)).toEqual([`${account.logo}&size=small`, account.logo, account.logo]);
+    expect(manifest.icons.map(({ src }) => src)).toEqual([`${account.logo}&size=small`, account.logo, "/brand/maskable-512.png"]);
   });
 
   it("gives the logo a new address whenever the account changes, as renaming the workspace does", async () => {

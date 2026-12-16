@@ -24,31 +24,37 @@ describe("Web app manifest", () => {
     expect(await manifest()).toMatchObject({ name: "Analytical Engines" });
   });
 
-  it("lists Ember's icons and screenshots and Campfire's shortcuts, colors and categories, with this project's description", async () => {
+  it("lists Ember's icons, Campfire's shortcuts and categories, with the Forspring branding on top (branding.ts): short name, the mark's maskable icon and colors, our description, no stock screenshots", async () => {
     expect(await manifest()).toEqual({
       name: "Ember",
+      short_name: "Ember",
       icons: [
         { src: "/logos/app-icon-192.png", type: "image/png", sizes: "192x192" },
         { src: "/logos/app-icon.png", type: "image/png", sizes: "512x512" },
-        { src: "/logos/app-icon-maskable.png", type: "image/png", sizes: "512x512", purpose: "maskable" },
+        { src: "/brand/maskable-512.png", type: "image/png", sizes: "512x512", purpose: "maskable" },
       ],
       start_url: "/",
       display: "standalone",
       scope: "/",
-      description: "A real-time chat app that runs entirely on Cloudflare.",
+      description: "Ember: chat for people and their AI agents.",
       categories: ["social", "business", "productivity"],
-      theme_color: "#ffffff",
-      background_color: "#ffffff",
+      theme_color: "#f3f1ec",
+      background_color: "#f3f1ec",
       shortcuts: [
         { name: "New chat room", description: "Open Ember and start a new chat room", url: "rooms/opens/new", icons: [{ src: "/shortcuts/plus.svg", sizes: "any" }] },
         { name: "My profile", description: "Open Ember and view your profile", url: "/users/me/profile", icons: [{ src: "/shortcuts/user.svg", sizes: "any" }] },
       ],
-      screenshots: [
-        { src: "/screenshots/chat.png", sizes: "1080x2400", form_factor: "narrow", label: "Ember is an installable, self-hosted group chat system." },
-        { src: "/screenshots/sidebar.png", sizes: "1080x2400", form_factor: "narrow", label: "Easily invite people. Make rooms. @mentions, DMs, and mobile support." },
-        { src: "/screenshots/dark-mode.png", sizes: "1080x2400", form_factor: "narrow", label: "Full support for dark mode, customizable to your brand." },
-      ],
     });
+  });
+
+  it("branding.ts: Forspring Agent Chat is short-named Forspring Chat, its shortcuts say so, and an uploaded logo keeps its own two icons while the maskable one is the mark's", async () => {
+    const { brandManifest } = await import("../src/branding");
+    const { webManifest } = await import("../src/manifest");
+    const branded = brandManifest(webManifest("Forspring Agent Chat", "/account/logo?v=1"));
+    expect(branded.short_name, "UPSTREAM SYNC: branding.ts no longer short-names the workspace").toBe("Forspring Chat");
+    expect(branded.icons.map(({ src }) => src)).toEqual(["/account/logo?v=1&size=small", "/account/logo?v=1", "/brand/maskable-512.png"]);
+    expect(branded.shortcuts?.map(({ description }) => description)).toEqual(["Open Forspring Agent Chat and start a new chat room", "Open Forspring Agent Chat and view your profile"]);
+    expect("screenshots" in branded).toBe(false);
   });
 
   it("answers at /webmanifest too, and refuses any format but JSON", async () => {
