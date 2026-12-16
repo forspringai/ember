@@ -161,12 +161,11 @@ export class PairsLayer {
     return false;
   }
 
-  /** The people of `people` a DM started by `starterId` may hold: a picked agent only 1:1 with its owner. */
+  /** The people of `people` a DM started by `starterId` may hold: an agent (an account that belongs to a person) only 1:1 with its owner. */
   async directMembers<T extends { id: UserId }>(starterId: UserId, people: T[]): Promise<T[]> {
-    const picked = await this.store.pickedAmong(people.map(({ id }) => id));
-    if (picked.size === 0) return people;
-    const owners = await this.store.ownersOf([...picked]);
-    return people.filter(({ id }) => !picked.has(id) || (people.length === 1 && owners.get(id) === starterId));
+    const owners = await this.store.ownersOf(people.map(({ id }) => id));
+    if (owners.size === 0) return people;
+    return people.filter(({ id }) => !owners.has(id) || (people.length === 1 && owners.get(id) === starterId));
   }
 
   /**
