@@ -64,6 +64,12 @@ describe("events/list", () => {
     expect(result.capabilities.extensions).toEqual({ "io.modelcontextprotocol/events": {} });
   });
 
+  it("is advertised on server/discover of protocol revision 2026-07-28 too", async () => {
+    const { status, result } = await rpc(graceApp.token, "server/discover", {}, "2026-07-28");
+    expect(status).toBe(200);
+    expect(result.capabilities.extensions).toEqual({ "io.modelcontextprotocol/events": {} });
+  });
+
   it("is for connected apps alone", async () => {
     expect((await rpc(null, "events/list")).status).toBe(401);
     expect((await rpc("not-a-token", "events/poll", { name: "message.direct", cursor: null })).status).toBe(401);

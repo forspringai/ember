@@ -69,16 +69,16 @@ export interface Answered {
   error?: { code: number; message: string; data?: any };
 }
 
-const headersOf = (token: string | null) => ({
+const headersOf = (token: string | null, version = "2025-06-18") => ({
   "Content-Type": "application/json",
   Accept: "application/json, text/event-stream",
-  "MCP-Protocol-Version": "2025-06-18",
+  "MCP-Protocol-Version": version,
   ...(token !== null && { Authorization: `Bearer ${token}` }),
 });
 
 /** What /mcp answers the app's JSON-RPC `method`. */
-export async function rpc(token: string | null, method: string, params: Record<string, unknown> = {}): Promise<Answered> {
-  const response = await api("/mcp", { method: "POST", headers: headersOf(token), body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
+export async function rpc(token: string | null, method: string, params: Record<string, unknown> = {}, version?: string): Promise<Answered> {
+  const response = await api("/mcp", { method: "POST", headers: headersOf(token, version), body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
   const text = await response.text();
   const sent = response.headers.get("Content-Type")?.includes("event-stream") ? (text.split("\n").find((line) => line.startsWith("data: "))?.slice(6) ?? "{}") : text;
   const body = (text === "" ? {} : JSON.parse(sent)) as Pick<Answered, "result" | "error">;
