@@ -65,7 +65,7 @@ describe("events/list", () => {
   });
 
   it("is advertised on server/discover of protocol revision 2026-07-28 too", async () => {
-    const { status, result } = await rpc(graceApp.token, "server/discover", {}, "2026-07-28");
+    const { status, result } = await rpc(graceApp.token, "server/discover", { _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}, "io.modelcontextprotocol/clientInfo": { name: "test", version: "1" } } }, "2026-07-28");
     expect(status).toBe(200);
     expect(result.capabilities.extensions).toEqual({ "io.modelcontextprotocol/events": {} });
   });
