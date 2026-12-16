@@ -89,3 +89,18 @@ export async function found(session: Session, words: string): Promise<string[]> 
   expect(response.status, await response.clone().text()).toBe(200);
   return ((await response.json()) as { matches: Array<{ message: { plainText: string } }> }).matches.map(({ message }) => message.plainText.trim());
 }
+
+/**
+ * Ada, an administrator; Bea and Cy, ordinary members; Pat and Quinn, partners. "alpha" is Ada's, Bea's
+ * and Pat's, and "beta" is Ada's, Cy's and Quinn's, so Pat shares a room with Ada and Bea, and Quinn with
+ * Ada and Cy, and the two partners with no one in common but Ada.
+ */
+export async function world() {
+  const ada = await setUp();
+  const [bea, cy] = [await joinMember("Bea Member"), await joinMember("Cy Member")];
+  const [pat, quinn] = [await joinPartner(ada, "Pat Partner"), await joinPartner(ada, "Quinn Partner")];
+  const alpha = await closedRoom("alpha", ada, ada, bea, pat);
+  const beta = await closedRoom("beta", ada, ada, cy, quinn);
+  return { ada, bea, cy, pat, quinn, alpha, beta };
+}
+

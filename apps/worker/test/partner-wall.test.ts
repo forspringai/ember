@@ -2,7 +2,7 @@ import type { PastHangs } from "@ember/protocol/hangs";
 import type { WorkspaceServerFrame } from "@ember/protocol";
 import { beforeEach, describe, expect, it } from "vitest";
 import { PRESENCE_GATHERING_MS } from "../src/presence";
-import { as, caughtUp, closedRoom, directoryNames, found, isIn, joinMember, joinPartner, roomNames, say, setUp } from "./partner-support";
+import { as, caughtUp, directoryNames, found, isIn, joinMember, roomNames, say, world } from "./partner-support";
 import { api, createRoom, direct, freshDeploy, openWorkspaceSocket, upload, workspaceSql, workspaceStub, type Session, type WorkspaceSocket } from "./support";
 
 // The partner wall (docs/forspring-layer.md): a partner sees only the rooms they're in, and only the
@@ -13,20 +13,6 @@ import { api, createRoom, direct, freshDeploy, openWorkspaceSocket, upload, work
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 beforeEach(freshDeploy);
-
-/**
- * Ada, an administrator; Bea and Cy, ordinary members; Pat and Quinn, partners. "alpha" is Ada's, Bea's
- * and Pat's, and "beta" is Ada's, Cy's and Quinn's, so Pat shares a room with Ada and Bea, and Quinn with
- * Ada and Cy, and the two partners with no one in common but Ada.
- */
-async function world() {
-  const ada = await setUp();
-  const [bea, cy] = [await joinMember("Bea Member"), await joinMember("Cy Member")];
-  const [pat, quinn] = [await joinPartner(ada, "Pat Partner"), await joinPartner(ada, "Quinn Partner")];
-  const alpha = await closedRoom("alpha", ada, ada, bea, pat);
-  const beta = await closedRoom("beta", ada, ada, cy, quinn);
-  return { ada, bea, cy, pat, quinn, alpha, beta };
-}
 
 describe("The partner role", () => {
   it("puts someone invited as a partner in no room, and no one else's welcome DM", async () => {
