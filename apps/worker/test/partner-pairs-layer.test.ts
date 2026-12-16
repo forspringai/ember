@@ -2,8 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MIGRATIONS } from "../src/migrations";
 import { setEventPolicy } from "../src/partner/events/policy";
 import { as } from "./partner-support";
-import { agentWithApp, rpc } from "./partner-events-support";
-import { called, eventsAfter, mention, startAt, world, write } from "./partner-pairs-support";
+import { agentWithApp, ownedAccount, rpc, setUpAda, standInForTheInternet } from "./partner-events-support";
+import { pairsPolicy } from "../src/partner/pairs/policy";
+import { joinPartner } from "./partner-support";
+import { asked, called, eventsAfter, makePair, mention, startAt, world, write } from "./partner-pairs-support";
 import { api, freshDeploy, workspaceSql } from "./support";
 
 // The tripwire for the paired rooms' hooks (docs/forspring-layer.md, docs/forspring-upstream-sync.md). Each
@@ -63,11 +65,23 @@ describe("The paired rooms' hooks into Ember", () => {
     expect(events.map(({ data }) => data.messageId), lost("setEventPolicy(pairsPolicy)", "apps/worker/src/workspace.ts constructor", "anyone's tag wakes an agent, or none does")).toEqual([tagged.id]);
   });
 
-  it("workspace.ts / partnerCall (create-account): an agent made later joins its owner's pairs", async () => {
+  it("workspace.ts / partnerCall (create-account): an agent made later is in no pair until it is picked", async () => {
     const w = await world();
     const made = await api("/api/partner/accounts", { method: "POST", headers: as(w.ada), body: JSON.stringify({ name: "Pat Second", ownerId: w.pat.user.id }) });
     const { account } = (await made.json()) as { account: { id: string } };
-    expect(await workspaceSql("SELECT count(*) AS n FROM memberships WHERE user_id = ?", account.id), lost("create-account → pairs.agentMade", "apps/worker/src/partner/layer.ts", "an agent made later is in none of its owner's pairs")).toEqual([{ n: 2 }]);
+    expect(await workspaceSql("SELECT count(*) AS n FROM memberships WHERE user_id = ?", account.id), lost("create-account", "apps/worker/src/partner/layer.ts", "an agent made later is put in rooms nobody picked")).toEqual([{ n: 0 }]);
+  });
+
+  it("workspace.ts / applyRoomEvents → pairs.observe: tags and stops in a People thread count while no app is connected", async () => {
+    standInForTheInternet();
+    setEventPolicy(pairsPolicy);
+    const ada = await setUpAda();
+    const pat = await joinPartner(ada, "Pat Partner");
+    const agent = await ownedAccount(ada, pat, "Pat Agent");
+    const pair = await makePair(ada, "Alpha", [ada, pat]);
+    await asked(ada, "PUT", `/api/partner/pairs/${pair.id}/agents/${agent.user.id}`, { picked: true });
+    await write(pat, pair.peopleRoomId, `${mention(agent.user)} look`);
+    expect(await workspaceSql("SELECT count(*) AS n FROM partner_agent_follows"), lost("observe", "apps/worker/src/workspace.ts applyRoomEvents", "a tag is not remembered when no app is connected")).toEqual([{ n: 1 }]);
   });
 
   it("outside/tools.ts / registerTools and workspace.ts / partnerAgentCall: an agent that may write has stop_following and post_result", async () => {

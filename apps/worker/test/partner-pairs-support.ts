@@ -25,8 +25,8 @@ export interface Pair {
 }
 
 /** The pair `name` that `administrator` makes of the people `members` (and themselves). */
-export async function makePair(administrator: Session, name: string, ...members: Session[]): Promise<Pair> {
-  const response = await api("/api/partner/pairs", { method: "POST", headers: as(administrator), body: JSON.stringify({ name, memberIds: members.map(({ user }) => user.id) }) });
+export async function makePair(administrator: Session, name: string, members: Session[], agents: Agent[] = []): Promise<Pair> {
+  const response = await api("/api/partner/pairs", { method: "POST", headers: as(administrator), body: JSON.stringify({ name, memberIds: members.map(({ user }) => user.id), agentIds: agents.map(({ agent }) => agent.user.id) }) });
   expect(response.status, await response.clone().text()).toBe(200);
   return ((await response.json()) as { pair: Pair }).pair;
 }
@@ -42,9 +42,10 @@ export async function world() {
   const beaAgent: Agent = await agentWithApp(ada, bea, "Bea Agent", "read write private");
   const patAgent: Agent = await agentWithApp(ada, pat, "Pat Agent", "read write private");
   const quinnAgent: Agent = await agentWithApp(ada, quinn, "Quinn Agent", "read write private");
-  // Partner A's pair holds Ada, Bea and Pat; partner B's holds Ada and Quinn.
-  const alpha = await makePair(ada, "Alpha", bea, pat);
-  const beta = await makePair(ada, "Beta", quinn);
+  // Partner A's pair holds Ada, Bea and Pat and their agents; partner B's holds Ada and Quinn and Quinn's agent
+  // (Ada's agent may be in one of them only: the two partners share no room).
+  const alpha = await makePair(ada, "Alpha", [ada, bea, pat], [cos, beaAgent, patAgent]);
+  const beta = await makePair(ada, "Beta", [ada, quinn], [quinnAgent]);
   return { ada, bea, pat, quinn, cos, beaAgent, patAgent, quinnAgent, alpha, beta };
 }
 
@@ -108,3 +109,12 @@ export async function called(app: App, name: string, given: Record<string, unkno
   expect(answer.error, JSON.stringify(answer.error)).toBeUndefined();
   return { text: answer.result.content[0].text, isError: answer.result.isError };
 }
+
+/** What the pairs API answers `session` for `method` `path` with `body`, as status and JSON. */
+export async function asked(session: Session, method: string, path: string, body?: unknown): Promise<{ status: number; json: any }> {
+  const response = await api(path, { method, headers: as(session), ...(body !== undefined && { body: JSON.stringify(body) }) });
+  return { status: response.status, json: await response.json().catch(() => ({})) };
+}
+
+/** `session` picks (or unpicks) `agent` for the pair `pair`. */
+export const pick = (session: Session, pair: Pair, agent: Agent, picked = true) => asked(session, "PUT", `/api/partner/pairs/${pair.id}/agents/${agent.agent.user.id}`, { picked });
