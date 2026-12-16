@@ -9,7 +9,7 @@ import { MessageItem } from "@/components/workspace/message-item";
 import { NewDirectDialog } from "@/components/workspace/new-direct-dialog";
 import { PeopleList } from "@/components/workspace/people-list";
 import { AvatarLink, UserAvatar } from "@/components/workspace/user-avatar";
-import editorCss from "@/components/workspace/rich-text-editor.css?raw";
+import { readFileSync } from "node:fs";
 import { AgentOfLine, AgentOfTag, agentOf } from "./agent-of";
 
 // Agents are visibly distinct from people (docs/forspring-layer.md): each place that names someone shows
@@ -136,6 +136,7 @@ describe("AgentOfLine", () => {
 
 describe("the @ prompt's pill", () => {
   it("has no width cap and wraps rather than being cut", () => {
+    const editorCss = readFileSync(new URL("../components/workspace/rich-text-editor.css", import.meta.url), "utf8");
     const block = editorCss.slice(editorCss.indexOf(".autocompletable__owner {"));
     const rule = block.slice(0, block.indexOf("}"));
     expect(rule).not.toContain("max-inline-size");
