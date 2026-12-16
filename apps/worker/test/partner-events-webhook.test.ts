@@ -16,7 +16,7 @@ let grace: Session;
 let graceApp: App;
 let secret: string;
 let received: Array<{ headers: Headers; body: any; raw: string }>;
-let answer: (body: any, request: Request) => Response;
+let answer: (body: any, request: Request) => Response | Promise<Response>;
 
 const echoing = (body: any) => (body.type === "verification" ? Response.json({ challenge: body.challenge }) : new Response("ok"));
 

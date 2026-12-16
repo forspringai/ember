@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { membershipPolicy, setEventPolicy } from "../src/partner/events/policy";
-import { agentWithApp, joinAs, mention, openStream, ownedAccount, rpc, setUpAda, standInForTheInternet, type App } from "./partner-events-support";
+import { agentWithApp, connectApp, joinAs, mention, openStream, ownedAccount, rpc, setUpAda, standInForTheInternet, type App } from "./partner-events-support";
 import { api, connect, createRoom, direct, freshDeploy, post, workspaceSql, type Session } from "./support";
 
 // MCP Events as an AI app asks for them: events/list, events/poll and events/stream, and the wall, which
