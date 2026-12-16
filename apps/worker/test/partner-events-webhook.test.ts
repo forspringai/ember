@@ -89,7 +89,7 @@ describe("events/subscribe", () => {
     expect((await subscribe()).error).toMatchObject({ code: -32027 });
     answer = () => new Response("nope", { status: 500 });
     expect((await subscribe()).error).toMatchObject({ code: -32027 });
-    expect(received.map((hit) => hit.headers.get("webhook-id")?.slice(0, 16))).toEqual(Array(3).fill("msg_verificatio"));
+    expect(received.map((hit) => hit.headers.get("webhook-id")?.slice(0, 16))).toEqual(Array(3).fill("msg_verification"));
     expect(await subs()).toEqual([]);
     expect(await workspaceSql("SELECT * FROM partner_event_endpoints")).toEqual([]);
   });
@@ -162,8 +162,15 @@ describe("events/subscribe", () => {
   });
 
   it("allows only so many subscriptions", async () => {
-    for (let n = 0; n < 10; n++) expect((await subscribe({ name: n % 2 ? "message.direct" : "message.mentioned" }, graceApp, `https://hooks.example/${n}`)).error).toBeUndefined();
+    for (let n = 0; n < 10; n++) {
+      await workspaceSql(
+        `INSERT INTO partner_event_subscriptions (id, principal_id, connection_id, url, name, arguments, sealed_secret, cursor, expires_at, created_at) VALUES (?, ?, 'c', ?, 'message.direct', '{}', 'x', 0, '2999-01-01', 'now')`,
+        `sub_${n}`, grace.user.id, `https://hooks.example/${n}`,
+      );
+    }
     expect((await subscribe({}, graceApp, "https://hooks.example/more")).error?.code).toBe(-32025);
+    // Renewing one it has is no more.
+    expect((await subscribe({}, graceApp, "https://hooks.example/3")).error?.code).not.toBe(-32025);
   });
 
   it("limits how often a person has addresses challenged", async () => {
@@ -258,7 +265,7 @@ describe("delivery", () => {
     }
     await vi.waitFor(async () => expect((await subs())[0]).toMatchObject({ active: 0, drops: 3 }));
     answer = echoing;
-    expect((await subscribe()).result.deliveryStatus).toBeUndefined();
+    expect((await subscribe()).result.deliveryStatus).toMatchObject({ active: true });
     expect((await subs())[0]).toMatchObject({ active: 1, drops: 0 });
   });
 
@@ -281,7 +288,7 @@ describe("delivery", () => {
     internet.addresses["hooks.example"] = ["10.0.0.9"];
     const room = await direct(ada, grace);
     await adaWrites(room.id, "to the inside");
-    await vi.waitFor(async () => { await kick(); expect((await subs())[0]).toMatchObject({ last_error: "connection_refused" }); });
+    await vi.waitFor(async () => { await kick(); expect(await subs()).toEqual([]); });
     expect(events()).toEqual([]);
   });
 });
