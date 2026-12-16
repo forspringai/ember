@@ -18,6 +18,13 @@ export interface OwnedAccount {
   partner: boolean;
 }
 
+/** Someone as the partner card lists them to administrators: whether they are a partner. */
+export interface PartnerPerson {
+  id: UserId;
+  name: string;
+  partner: boolean;
+}
+
 /** The longest name an owned account takes. */
 export const MAX_OWNED_ACCOUNT_NAME_LENGTH = 100;
 

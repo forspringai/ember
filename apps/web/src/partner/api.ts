@@ -1,0 +1,37 @@
+import type { Invited } from "@ember/protocol";
+import type { OwnedAccount, PartnerPerson } from "@ember/protocol/partner";
+
+// The partner layer's requests (docs/forspring-layer.md), plain fetches of its own so the layer
+// stays out of Ember's `lib/api.ts`.
+
+async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const response = await fetch(path, { ...init, headers: init.body ? { "Content-Type": "application/json" } : undefined });
+  const data = (await response.json().catch(() => ({}))) as T & { error?: string };
+  if (!response.ok) throw new Error(data.error ?? `Request failed (${response.status})`);
+  return data;
+}
+
+/** The accounts that belong to people: all of them for an administrator, and otherwise the signed-in person's own. */
+export async function ownedAccounts(): Promise<OwnedAccount[]> {
+  return (await call<{ accounts: OwnedAccount[] }>("/api/partner/accounts")).accounts;
+}
+
+/** The people an administrator can make partners, each with whether they are one. */
+export async function partnerPeople(): Promise<PartnerPerson[]> {
+  return (await call<{ people: PartnerPerson[] }>("/api/partner/people")).people;
+}
+
+/** Makes someone a partner, or an ordinary member again. */
+export async function setPartner(userId: string, partner: boolean): Promise<void> {
+  await call(`/api/partner/people/${encodeURIComponent(userId)}`, { method: "PUT", body: JSON.stringify({ partner }) });
+}
+
+/** Invites the addresses as partners. */
+export function invitePartners(emailAddresses: string[]): Promise<Invited> {
+  return call<Invited>("/api/partner/invitations", { method: "POST", body: JSON.stringify({ emailAddresses }) });
+}
+
+/** Makes an account that belongs to `ownerId`. */
+export async function createAccount(name: string, ownerId: string): Promise<OwnedAccount> {
+  return (await call<{ account: OwnedAccount }>("/api/partner/accounts", { method: "POST", body: JSON.stringify({ name, ownerId }) })).account;
+}

@@ -119,6 +119,8 @@ export interface OutsideAnswer {
   allow: boolean;
   without?: OutsideScope[];
   with?: OutsideScope[];
+  /** The id of an account that belongs to the person, which the app connects as (partner layer). */
+  as?: string;
 }
 
 /** Where the page sends the browser once the person has answered: back to the app, with what it takes from there. */

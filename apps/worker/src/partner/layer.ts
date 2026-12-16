@@ -1,5 +1,5 @@
 import type { User, UserId } from "@ember/protocol";
-import type { OwnedAccount } from "@ember/protocol/partner";
+import type { OwnedAccount, PartnerPerson } from "@ember/protocol/partner";
 import { statement, type Db, type Statement } from "../db";
 import { sortableId } from "../ids";
 import type { Wall } from "./wall";
@@ -13,7 +13,8 @@ export type PartnerCall =
   | { op: "set-partner"; userId: UserId; partner: boolean }
   | { op: "invite"; emailAddresses: string[] }
   | { op: "create-account"; name: string; ownerId: UserId }
-  | { op: "accounts" };
+  | { op: "accounts" }
+  | { op: "people" };
 
 /** What a call answers, or why it can't. */
 export type PartnerAnswer =
@@ -21,6 +22,7 @@ export type PartnerAnswer =
   | { ok: true; invited: string[] }
   | { ok: true; account: OwnedAccount }
   | { ok: true; accounts: OwnedAccount[] }
+  | { ok: true; people: PartnerPerson[] }
   | { ok: false; error: "forbidden" | "not found" | "own role" | "bot" | "in open rooms" | "name refused" | "not a person" };
 
 /** What the Workspace lends the layer: its storage, the wall, and the few things of its own the layer needs. */
@@ -97,6 +99,11 @@ export async function answer(context: LayerContext, user: User, call: PartnerCal
   switch (call.op) {
     case "accounts":
       return { ok: true, accounts: await ownedAccounts(db, administrator ? null : user.id) };
+    case "people": {
+      if (!administrator) return refused("forbidden");
+      const rows = await db.all<{ id: UserId; name: string; partner: number }>(`SELECT id, name, partner FROM users WHERE status = 0 AND role <> 2 AND guest = 0 AND owner_id IS NULL ORDER BY lower(name), id`);
+      return { ok: true, people: rows.map((row) => ({ id: row.id, name: row.name, partner: row.partner === 1 })) };
+    }
     case "invite": {
       if (!administrator) return refused("forbidden");
       const now = new Date().toISOString();

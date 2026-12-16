@@ -46,6 +46,7 @@ async function invitePartners(request: Request, env: Env): Promise<Response> {
 export function partnerAction(request: Request, env: Env, pathname: string): (() => Promise<Response>) | null {
   if (pathname === "/api/partner/invitations" && request.method === "POST") return () => invitePartners(request, env);
   if (pathname === "/api/partner/accounts" && request.method === "GET") return () => ask(request, env, { op: "accounts" });
+  if (pathname === "/api/partner/people" && request.method === "GET") return () => ask(request, env, { op: "people" });
   if (pathname === "/api/partner/accounts" && request.method === "POST")
     return async () => {
       const given = parseOwnedAccountRequest(await jsonBodyOf(request));
