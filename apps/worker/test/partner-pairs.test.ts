@@ -1,4 +1,6 @@
+import { runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { FixedWindowLimit } from "../src/rate-limit";
 import { setEventPolicy } from "../src/partner/events/policy";
 import { as } from "./partner-support";
 import { asked, called, eventsAfter, isIn, makePair, membersOf, mention, pick, startAt, world, write } from "./partner-pairs-support";
@@ -6,7 +8,7 @@ import { rpc } from "./partner-events-support";
 import { agentWithApp, connectApp, ownedAccount, setUpAda, standInForTheInternet } from "./partner-events-support";
 import { pairsPolicy } from "../src/partner/pairs/policy";
 import { joinPartner } from "./partner-support";
-import { api, freshDeploy, origin, roomSql, workspaceSql } from "./support";
+import { api, freshDeploy, origin, roomSql, workspaceSql, workspaceStub } from "./support";
 
 // Paired rooms (docs/forspring-layer.md): a People room with its Agents tab, whose membership follows the
 // People room's; who wakes an agent (only its owner's tag in the People tab, every message in the Agents
@@ -504,9 +506,8 @@ describe("who wakes a followed agent", () => {
     await write(pat, alpha.peopleRoomId, `${mention(patAgent.agent.user)} look`, root.id);
     await asked(pat, "PUT", `/api/partner/follows/${alpha.peopleRoomId}/${root.id}`, { everyone: true });
     await workspaceSql("INSERT INTO memberships (room_id, user_id, created_at, updated_at) VALUES (?, ?, 'now', 'now')", alpha.peopleRoomId, botId);
-    const { runInDurableObject } = await import("cloudflare:test");
-    const { workspaceStub } = await import("./support");
-    await runInDurableObject(workspaceStub(), async (object: any) => {
+    await runInDurableObject(workspaceStub(), async (instance: unknown) => {
+      const object = instance as any;
       await object.eventsLayer.record(alpha.peopleRoomId, [{ kind: "reply", userId: botId, at: new Date().toISOString(), message: { id: "bot-msg-1", parentId: root.id, plainText: "bot says", mentionIds: [] } }]);
     });
     const person = await write(pat, alpha.peopleRoomId, "owner follows up", root.id);
@@ -545,13 +546,12 @@ describe("the layer works with no app connected", () => {
 describe("keeping the pair's rooms in step", () => {
   it("repairs the Agents tab when a sync did not finish: the next start or alarm puts it right, both rooms", async () => {
     const { alpha, pat, patAgent } = w;
-    const { runInDurableObject } = await import("cloudflare:test");
-    const { workspaceStub } = await import("./support");
     // A sync that stopped halfway: Pat's agent is out of the People room but still in the Agents tab; Pat's in neither.
     await workspaceSql("DELETE FROM memberships WHERE room_id = ? AND user_id = ?", alpha.peopleRoomId, pat.user.id);
     await workspaceSql("DELETE FROM memberships WHERE room_id = ? AND user_id = ?", alpha.peopleRoomId, patAgent.agent.user.id);
     expect(await isIn(patAgent.agent.user.id, alpha.agentsRoomId)).toBe(true);
-    await runInDurableObject(workspaceStub(), async (object: any) => {
+    await runInDurableObject(workspaceStub(), async (instance: unknown) => {
+      const object = instance as any;
       object.pairs.repairedAt = 0;
       await object.alarm();
     });
@@ -563,10 +563,8 @@ describe("keeping the pair's rooms in step", () => {
 describe("limits", () => {
   it("does not let agents wake agents past the budget in the Agents tab, and never limits what people write", async () => {
     const { pat, cos, patAgent, alpha } = w;
-    const { runInDurableObject } = await import("cloudflare:test");
-    const { workspaceStub } = await import("./support");
-    const { FixedWindowLimit } = await import("../src/rate-limit");
-    await runInDurableObject(workspaceStub(), async (object: any) => {
+    await runInDurableObject(workspaceStub(), async (instance: unknown) => {
+      const object = instance as any;
       object.eventsLayer.agentBudget = new FixedWindowLimit(2, 60_000);
     });
     const pair = { pair: alpha.agentsRoomId };
