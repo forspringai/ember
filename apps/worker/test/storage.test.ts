@@ -41,6 +41,7 @@ const TABLES: Record<Exclude<Scope, "search">, string[]> = {
     "partner_event_subscriptions",
     "partner_events",
     "partner_invitations",
+    "partner_pair_agents",
     "partner_pairs",
     "password_resets",
     "past_huddles",
