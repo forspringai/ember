@@ -886,6 +886,7 @@ async function changeProfile(request: Request, env: Env): Promise<Response> {
   if (yours === "agent's name") return problem(422, agentsName(rest.name!));
   if (yours === "blocked words") return problem(422, BLOCKED_WORDS_REFUSED);
   if (yours === "username taken") return problem(422, USERNAME_TAKEN);
+  if (yours === "username not for partners") return problem(422, "An administrator sets usernames for partners");
   if (yours === "password needed") return problem(422, currentPassword ? CURRENT_PASSWORD_WRONG : CURRENT_PASSWORD_NEEDED);
   return profileAnswer(yours, env, memberfulSite);
 }
