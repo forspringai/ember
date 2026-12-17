@@ -1,3 +1,4 @@
+import { AgentsComposerGate } from "@/partner/agents-gate";
 import { useEffect, useEffectEvent, useImperativeHandle, useMemo, useRef, type Ref } from "react";
 import type { Favorites, Invitation, Involvement, Me, SidebarRoom, User } from "@ember/protocol";
 import { useFlash } from "@/components/flash";
@@ -197,6 +198,7 @@ export function RoomView({
           {deleted ? (
             <RoomDeleted />
           ) : (
+            <AgentsComposerGate roomId={room.id}>
             <Composer
               ref={composer}
               roomId={room.id}
@@ -217,6 +219,7 @@ export function RoomView({
               onCommand={slash.run}
               scheduling={composerScheduling}
             />
+            </AgentsComposerGate>
           )}
         </MainContent>
       </div>
