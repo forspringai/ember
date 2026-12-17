@@ -18,7 +18,7 @@ const reachOf = ({ scopes }: OutsideAccess) =>
 
 /** What Ember tells an app with `access` of itself, which the app's model reads. */
 const instructionsFor = (access: OutsideAccess) =>
-  `Ember is a team's chat: rooms that are open to everyone or private, and direct messages. This server acts as the person who connected it, ${reachOf(access)}. list_rooms gives the ids of the rooms it reaches, read_room reads a room's messages from the newest back, read_thread reads a thread's, and search_messages finds messages by their words across them all. send_message, when it's among the tools, sends a message as them, which everyone in the room sees as theirs, so send only what they ask for.`;
+  `Ember is a team's chat: rooms that are open to everyone or private, and direct messages. This server acts as the person who connected it, ${reachOf(access)}. list_rooms gives the ids of the rooms it reaches, read_room reads a room's messages from the newest back, read_thread reads a thread's, search_messages finds messages by their words across them all, and read_file shows a picture a message shares (a message's file, with its file_type). send_message, when it's among the tools, sends a message as them, which everyone in the room sees as theirs, so send only what they ask for.`;
 
 /** The server an app with `access` talks to, with the tools its connection allows. */
 function serverFor(env: Env, access: OutsideAccess): McpServer {
