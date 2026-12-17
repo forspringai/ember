@@ -111,6 +111,7 @@ describe("the chip's size", () => {
     const chip = container.querySelector("[data-agent-corner]")!;
     expect(chip).toHaveClass("size-[max(10px,45%)]", "ring-2", "ring-background");
     expect(chip.querySelector("svg")).toHaveClass("size-[80%]");
+    expect(chip.querySelector("svg[data-spring-head]")?.getAttribute("viewBox")).toBe("-160 -192 320 320");
   });
   it("is left off a mention's avatar in a line of text, whose words say it", () => {
     const { container } = render(withPeople(<><UserAvatar user={robot} corner={false} /><AvatarLink user={robot} corner={false} /></>));
