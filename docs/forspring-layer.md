@@ -143,7 +143,7 @@ tripwire test (`apps/worker/test/forspring-layer.test.ts`) has one test per row 
 | `apps/web/src/components/workspace/user-avatar.tsx` | `UserAvatar`, `AvatarLink`, `isBot` | Agents visibly distinct: the chip on an owned account's avatar corner (`AgentCorner`); an owned account is round |
 | `apps/web/src/components/workspace/{message-item,message-body,person-card,person-page,people-list,list-row,room-form,sidebar,new-direct-dialog,search-box}.tsx` | the author line, mention chip, card, page, member lists, DM rows, picker, search people | Agents visibly distinct: `AgentOfTag` after the name (`partner/agent-of.tsx`; the web tests in `partner/agent-of.test.tsx` render each place with an owned account and a person) |
 | `apps/web/src/partner/pairs.tsx` | `FollowingAgents` | Agents visibly distinct: `AgentOfTag` after each following agent's name |
-| `apps/web/src/components/icons/iconoir.tsx`, `iconoir/cpu.svg` | `Cpu` | Iconoir's chip, the agent chip's icon |
+| `apps/web/src/partner/spring-head.tsx` | `SpringHead` | The agent mark: the Spring head alone, as lead-brand supplies it (tight for the name line, square for the avatar's corner); the badge no longer uses Iconoir's `Cpu` |
 | `apps/worker/test/storage.test.ts` | `MIGRATED_TABLES` | Lists `partner_pairs`, `partner_pair_agents` and `partner_agent_follows` |
 | `apps/web/src/components/workspace/room-header.tsx` | `RoomHeader`, after the name | `<PairTabs>`: People and Agents |
 | `apps/web/src/components/workspace/sidebar.tsx` | `Sidebar`, first lines | Leaves the Agents tab of a pair out of the list (`useWithoutAgentsTabs`) |
