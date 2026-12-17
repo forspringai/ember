@@ -135,7 +135,7 @@ tripwire test (`apps/worker/test/forspring-layer.test.ts`) has one test per row 
 | `apps/worker/src/partner/layer.ts` | `setting` | An owner no longer a partner keeps its picked agents' `rooms_picked` |
 | `apps/worker/src/partner/routes.ts` | `partnerAction`, `REFUSALS` | `/api/partner/pairs`, `/api/partner/pairs/<id>/agents[/<agent>]`, `/api/partner/follows/<room>/<thread>` (GET, PUT, DELETE) |
 | `apps/worker/src/outside/tools.ts` | `registerTools`, last line; `readRoom`, `readThread`, `searchMessages` | `withSenders` (sender identity for agents); `registerPairTools`: `stop_following` and `post_result`, for an agent's connection that may write |
-| `apps/worker/src/outside/tools.ts` | `shownMessage`, `registerTools` last line | read_file: `file_type` and `file_size` beside `file` (no address); `registerReadFile` (`partner/read-file.ts`): the read_file tool, an MCP image of a picture a message shares, through the same room wall as read_thread |
+| `apps/worker/src/outside/tools.ts` | `shownMessage`, `registerTools` last line | read_file: `file_type` and `file_size` beside `file` (no address); `registerReadFile` (`partner/read-file.ts`): the read_file tool {room_id, message_id, name?}, an MCP image of a picture a message shares, through the same room wall as read_thread |
 | `apps/worker/src/outside/endpoint.ts` | `instructionsFor` | Says read_file shows a picture |
 | `apps/worker/test/outside-ai.test.ts` | the two tool-list tests | List `read_file` after `search_messages` (and its required `message_id`) |
 | `apps/worker/src/workspace.ts` | `OutsideAccess.agent`, `outsideAccess` | Says a connection is of an agent (an account that belongs to a person), which has the pair tools |

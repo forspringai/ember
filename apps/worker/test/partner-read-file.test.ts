@@ -7,7 +7,7 @@ import { objectKey } from "../src/files/blobs";
 import { FILE_NOT_FOUND, MAX_FILE_BYTES, ONLY_IMAGES } from "../src/partner/read-file";
 import { storedPng } from "./png-files";
 import { as, caughtUp, closedRoom, joinMember, joinPartner, say, setUp } from "./partner-support";
-import { api, connect, freshDeploy, origin, recordedImage, roomSql, upload, type Session } from "./support";
+import { api, connect, direct, freshDeploy, origin, recordedImage, roomSql, sendPart, startUpload, upload, type Session } from "./support";
 
 // read_file, the tool that shows an AI app a picture a message shares (docs/forspring-layer.md): an image,
 // as an MCP image block, through the wall read_thread has.
@@ -22,11 +22,11 @@ type Block = { type: string; text?: string; data?: string; mimeType?: string };
 
 const form = (fields: Record<string, string>) => ({ method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(fields).toString() });
 
-async function connected(session: Session, account?: string): Promise<string> {
+async function connected(session: Session, account?: string, withScopes: string[] = ["private"]): Promise<string> {
   const registered = await api("/oauth/register", { method: "POST", headers: { "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.9" }, body: JSON.stringify({ client_name: "Claude", redirect_uris: [BACK] }) });
   const clientId = ((await registered.json()) as { client_id: string }).client_id;
   const ask = { responseType: "code", clientId, redirectUri: BACK, state: "kept", codeChallenge: challenge, codeChallengeMethod: "S256", scope: "read write private", resource: MCP };
-  const answered = await api("/api/outside/answers", { method: "POST", headers: as(session), body: JSON.stringify({ ask, allow: true, with: ["private"], ...(account && { as: account }) }) });
+  const answered = await api("/api/outside/answers", { method: "POST", headers: as(session), body: JSON.stringify({ ask, allow: true, with: withScopes, ...(account && { as: account }) }) });
   expect(answered.status, await answered.clone().text()).toBe(200);
   const code = new URL(((await answered.json()) as OutsideAnswered).redirectTo).searchParams.get("code")!;
   const exchanged = await api("/oauth/token", form({ grant_type: "authorization_code", client_id: clientId, code, code_verifier: VERIFIER, redirect_uri: BACK, resource: MCP }));
@@ -85,13 +85,13 @@ describe("read_file", () => {
     const posted = await upload(bea, alpha.id, "moon.png", PNG, "image/png");
     await caughtUp(alpha.id);
     const token = await connected(ada);
-    const answered = await called(token, "read_file", { message_id: posted.id });
+    const answered = await called(token, "read_file", { room_id: posted.roomId, message_id: posted.id });
     expect(answered.isError).toBeFalsy();
     expect(answered.content).toHaveLength(1);
     expect(answered.content[0]!.type).toBe("image");
     expect(answered.content[0]!.mimeType).toBe("image/png");
     expect(bytesOf(answered.content[0]!.data!)).toEqual(PNG);
-    expect((await called(token, "read_file", { message_id: posted.id, name: "moon.png" })).content[0]!.type).toBe("image");
+    expect((await called(token, "read_file", { room_id: posted.roomId, message_id: posted.id, name: "moon.png" })).content[0]!.type).toBe("image");
 
     const room = await called(token, "read_room", { room_id: alpha.id });
     const text = room.content[0]!.text!;
@@ -109,7 +109,7 @@ describe("read_file", () => {
     const posted = await upload(bea, alpha.id, "moon.jpg", jpeg, "image/jpeg");
     await caughtUp(alpha.id);
     const token = await connected(ada);
-    const answered = await called(token, "read_file", { message_id: posted.id });
+    const answered = await called(token, "read_file", { room_id: posted.roomId, message_id: posted.id });
     expect(answered.content[0]).toMatchObject({ type: "image", mimeType: "image/jpeg" });
     expect(bytesOf(answered.content[0]!.data!)).toEqual(jpeg);
     const searched = JSON.parse((await called(token, "search_messages", { words: "moon" })).content[0]!.text!) as { matches: Array<Record<string, unknown>> };
@@ -120,17 +120,17 @@ describe("read_file", () => {
     const { ada, bea, alpha } = await world();
     const token = await connected(ada);
     const text = await upload(bea, alpha.id, "notes.txt", new TextEncoder().encode("hello"), "text/plain");
-    expect(await called(token, "read_file", { message_id: text.id })).toEqual(refusal(ONLY_IMAGES));
+    expect(await called(token, "read_file", { room_id: text.roomId, message_id: text.id })).toEqual(refusal(ONLY_IMAGES));
     const svg = await upload(bea, alpha.id, "drawing.svg", new TextEncoder().encode(`<svg xmlns="http://www.w3.org/2000/svg"/>`), "image/svg+xml");
-    expect(await called(token, "read_file", { message_id: svg.id })).toEqual(refusal(ONLY_IMAGES));
+    expect(await called(token, "read_file", { room_id: svg.roomId, message_id: svg.id })).toEqual(refusal(ONLY_IMAGES));
     // A picture's bytes replaced by others in R2: the type it says is not what is there.
     const posted = await upload(bea, alpha.id, "fake.png", PNG, "image/png");
     await files.put(objectKey(posted.attachment.id), new TextEncoder().encode("this is not a picture at all"), { httpMetadata: { contentType: "image/png" } });
-    expect(await called(token, "read_file", { message_id: posted.id })).toEqual(refusal(ONLY_IMAGES));
+    expect(await called(token, "read_file", { room_id: posted.roomId, message_id: posted.id })).toEqual(refusal(ONLY_IMAGES));
     // A JPEG kept as a PNG.
     const jpeg = await upload(bea, alpha.id, "photo.png", PNG, "image/png");
     await files.put(objectKey(jpeg.attachment.id), recordedImage("moon-thumb.jpg"), { httpMetadata: { contentType: "image/png" } });
-    expect(await called(token, "read_file", { message_id: jpeg.id })).toEqual(refusal(ONLY_IMAGES));
+    expect(await called(token, "read_file", { room_id: jpeg.roomId, message_id: jpeg.id })).toEqual(refusal(ONLY_IMAGES));
   });
 
   it("refuses an image over the size cap, saying its size", async () => {
@@ -138,13 +138,13 @@ describe("read_file", () => {
     const token = await connected(ada);
     const posted = await upload(bea, alpha.id, "big.png", PNG, "image/png");
     await roomSql(alpha.id, "UPDATE messages SET attachment = json_set(attachment, '$.byteSize', ?) WHERE id = ?", MAX_FILE_BYTES + 1, posted.id);
-    const answered = await called(token, "read_file", { message_id: posted.id });
+    const answered = await called(token, "read_file", { room_id: posted.roomId, message_id: posted.id });
     expect(answered.isError).toBe(true);
     expect(answered.content[0]!.text).toContain(String(MAX_FILE_BYTES + 1));
     // An object larger than its record says is caught as it is read.
     const lying = await upload(bea, alpha.id, "lie.png", PNG, "image/png");
     await files.put(objectKey(lying.attachment.id), new Uint8Array(MAX_FILE_BYTES + 1), { httpMetadata: { contentType: "image/png" } });
-    const lied = await called(token, "read_file", { message_id: lying.id });
+    const lied = await called(token, "read_file", { room_id: lying.roomId, message_id: lying.id });
     expect(lied.isError).toBe(true);
     expect(lied.content[0]!.text).toContain(String(MAX_FILE_BYTES + 1));
   });
@@ -154,17 +154,17 @@ describe("read_file", () => {
     const token = await connected(ada);
     const plain = await say(bea, alpha.id, "no file here");
     const posted = await upload(bea, alpha.id, "moon.png", PNG, "image/png");
-    expect(await called(token, "read_file", { message_id: "nonexistent" })).toEqual(refusal(FILE_NOT_FOUND));
-    expect(await called(token, "read_file", { message_id: plain.id })).toEqual(refusal(FILE_NOT_FOUND));
-    expect(await called(token, "read_file", { message_id: posted.id, name: "other.png" })).toEqual(refusal(FILE_NOT_FOUND));
+    expect(await called(token, "read_file", { room_id: alpha.id, message_id: "nonexistent" })).toEqual(refusal(FILE_NOT_FOUND));
+    expect(await called(token, "read_file", { room_id: plain.roomId, message_id: plain.id })).toEqual(refusal(FILE_NOT_FOUND));
+    expect(await called(token, "read_file", { room_id: posted.roomId, message_id: posted.id, name: "other.png" })).toEqual(refusal(FILE_NOT_FOUND));
     await files.delete([objectKey(posted.attachment.id)]);
-    expect(await called(token, "read_file", { message_id: posted.id })).toEqual(refusal(FILE_NOT_FOUND));
+    expect(await called(token, "read_file", { room_id: posted.roomId, message_id: posted.id })).toEqual(refusal(FILE_NOT_FOUND));
     const gone = await upload(bea, alpha.id, "gone.png", PNG, "image/png");
     const client = await connect(alpha.id, bea);
     client.send({ type: "message.delete", messageId: gone.id });
     await client.next("message.deleted");
     client.close();
-    expect(await called(token, "read_file", { message_id: gone.id })).toEqual(refusal(FILE_NOT_FOUND));
+    expect(await called(token, "read_file", { room_id: gone.roomId, message_id: gone.id })).toEqual(refusal(FILE_NOT_FOUND));
   });
 
   it("keeps a partner's agent to its own rooms: another partner's room's file is the same not-found as no file", async () => {
@@ -173,12 +173,12 @@ describe("read_file", () => {
     const ours = await upload(bea, alpha.id, "ours.png", PNG, "image/png");
     const account = await accountOf(ada, pat, "Pat's agent", alpha);
     for (const token of [await connected(pat), await connected(pat, account)]) {
-      expect(await called(token, "read_file", { message_id: theirs.id })).toEqual(refusal(FILE_NOT_FOUND));
-      expect(await called(token, "read_file", { message_id: "nonexistent" })).toEqual(refusal(FILE_NOT_FOUND));
-      expect((await called(token, "read_file", { message_id: ours.id })).content[0]!.type).toBe("image");
+      expect(await called(token, "read_file", { room_id: theirs.roomId, message_id: theirs.id })).toEqual(refusal(FILE_NOT_FOUND));
+      expect(await called(token, "read_file", { room_id: alpha.id, message_id: "nonexistent" })).toEqual(refusal(FILE_NOT_FOUND));
+      expect((await called(token, "read_file", { room_id: ours.roomId, message_id: ours.id })).content[0]!.type).toBe("image");
     }
     // An administrator's agent reads where it is.
-    expect((await called(await connected(ada), "read_file", { message_id: ours.id })).content[0]!.type).toBe("image");
+    expect((await called(await connected(ada), "read_file", { room_id: ours.roomId, message_id: ours.id })).content[0]!.type).toBe("image");
   });
 
   it("stops reading the files of a room the agent is taken out of", async () => {
@@ -186,10 +186,50 @@ describe("read_file", () => {
     const posted = await upload(bea, alpha.id, "ours.png", PNG, "image/png");
     const agentId = await accountOf(ada, pat, "Pat's agent", alpha);
     const token = await connected(pat, agentId);
-    expect((await called(token, "read_file", { message_id: posted.id })).content[0]!.type).toBe("image");
+    expect((await called(token, "read_file", { room_id: posted.roomId, message_id: posted.id })).content[0]!.type).toBe("image");
     const removed = await api(`/api/rooms/${alpha.id}/members`, { method: "PATCH", headers: as(ada), body: JSON.stringify({ addedIds: [], removedIds: [agentId] }) });
     expect(removed.status, await removed.clone().text()).toBe(200);
-    expect(await called(token, "read_file", { message_id: posted.id })).toEqual(refusal(FILE_NOT_FOUND));
+    expect(await called(token, "read_file", { room_id: posted.roomId, message_id: posted.id })).toEqual(refusal(FILE_NOT_FOUND));
+  });
+
+  it("tells a file's type only as one of the four image types or 'other', never the uploader's own string", async () => {
+    const { ada, bea, alpha } = await world();
+    const odd = await upload(bea, alpha.id, "odd.bin", new TextEncoder().encode("x"), "application/x-evil; charset=<script>");
+    const token = await connected(ada);
+    const room = JSON.parse((await called(token, "read_room", { room_id: alpha.id })).content[0]!.text!) as { messages: Array<Record<string, unknown>> };
+    expect(room.messages.find(({ id }) => id === odd.id)).toMatchObject({ file_type: "other" });
+  });
+
+  it("reads an image just under the cap, whole, on every backend", async () => {
+    const { ada, bea, alpha } = await world();
+    const big = new Uint8Array(MAX_FILE_BYTES - 16);
+    big.set(PNG);
+    const posted = await upload(bea, alpha.id, "big.png", big, "image/png");
+    const answered = await called(await connected(ada), "read_file", { room_id: alpha.id, message_id: posted.id });
+    expect(answered.isError, answered.content[0]?.text).toBeFalsy();
+    expect(answered.content[0]!.mimeType).toBe("image/png");
+    expect(bytesOf(answered.content[0]!.data!)).toEqual(big);
+  });
+
+  it("does not reach a private room without the private scope, a DM the agent is not in, or a reply in a foreign thread", async () => {
+    const { ada, bea, pat, quinn, alpha, beta } = await world();
+    const posted = await upload(bea, alpha.id, "ours.png", PNG, "image/png");
+    expect((await called(await connected(ada, undefined, []), "read_file", { room_id: alpha.id, message_id: posted.id })).content[0]).toEqual({ type: "text", text: FILE_NOT_FOUND });
+    const dm = await direct(ada, bea);
+    const inDm = await upload(bea, dm.id, "dm.png", PNG, "image/png");
+    expect(await called(await connected(pat), "read_file", { room_id: dm.id, message_id: inDm.id })).toEqual(refusal(FILE_NOT_FOUND));
+    expect((await called(await connected(ada), "read_file", { room_id: dm.id, message_id: inDm.id })).content[0]!.type).toBe("image");
+    const parent = await say(quinn, beta.id, "a thread");
+    const started = await startUpload(quinn, beta.id, { name: "reply.png", type: "image/png", size: PNG.length, clientMessageId: crypto.randomUUID(), parentId: parent.id });
+    expect(started.status).toBe(201);
+    const { id } = (await started.json()) as { id: string };
+    const sent = await sendPart(quinn, beta.id, id, 1, PNG);
+    expect(sent.status, await sent.clone().text()).toBe(201);
+    const reply = (await sent.json()) as { id: string; roomId: string };
+    const token = await connected(pat);
+    expect(await called(token, "read_file", { room_id: beta.id, message_id: reply.id })).toEqual(refusal(FILE_NOT_FOUND));
+    expect(await called(token, "read_file", { room_id: alpha.id, message_id: reply.id })).toEqual(refusal(FILE_NOT_FOUND));
+    expect((await called(await connected(quinn), "read_file", { room_id: beta.id, message_id: reply.id })).content[0]!.type).toBe("image");
   });
 
   it("the hook: registerTools lists read_file with its description, and instructions name it", async () => {

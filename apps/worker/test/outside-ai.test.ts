@@ -665,7 +665,7 @@ describe("What a connected AI app reads", () => {
     const { tools } = (await asked(token, "tools/list")).result as { tools: Array<{ name: string; annotations: unknown; inputSchema: { required?: string[] } }> };
     expect(tools.map(({ name }) => name)).toEqual(["list_rooms", "read_room", "read_thread", "search_messages", "read_file"]);
     for (const { annotations } of tools) expect(annotations).toEqual({ readOnlyHint: true, openWorldHint: false });
-    expect(tools.map(({ inputSchema }) => inputSchema.required ?? [])).toEqual([[], ["room_id"], ["room_id", "message_id"], ["words"], ["message_id"]]);
+    expect(tools.map(({ inputSchema }) => inputSchema.required ?? [])).toEqual([[], ["room_id"], ["room_id", "message_id"], ["words"], ["room_id", "message_id"]]);
   });
 
   it("reads a room's messages a page at a time, oldest first, and a thread's", async () => {

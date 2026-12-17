@@ -4,7 +4,7 @@ import type { OutsideScope } from "@ember/protocol/outside";
 import { markdownHtml, MAX_MARKDOWN_LENGTH } from "../bots/markdown";
 import type { Env } from "../env";
 import { registerPairTools, withSenders } from "../partner/pairs/tools";
-import { registerReadFile } from "../partner/read-file";
+import { registerReadFile, shownFileType } from "../partner/read-file";
 import { searchIndex } from "../search-index";
 import { matchesOf } from "../searches";
 import { workspace, type OutsideAccess } from "../workspace";
@@ -83,7 +83,7 @@ function shownMessage({ id, createdAt, creator, body, plainText, cards, attachme
     at: createdAt,
     from: creator.name,
     text: onlyFile ? "" : cut(plainText.trim()),
-    ...(attachment && { file: attachment.name, file_type: attachment.contentType, file_size: attachment.byteSize }),
+    ...(attachment && { file: attachment.name, file_type: shownFileType(attachment.contentType), file_size: attachment.byteSize }),
     ...(editedAt !== null && { edited: true as const }),
     ...(parentId !== undefined && { reply_to: parentId }),
     ...(thread && { replies: thread.count }),
