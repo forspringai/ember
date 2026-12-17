@@ -4,6 +4,7 @@ import type { OutsideScope } from "@ember/protocol/outside";
 import { markdownHtml, MAX_MARKDOWN_LENGTH } from "../bots/markdown";
 import type { Env } from "../env";
 import { registerPairTools, withSenders } from "../partner/pairs/tools";
+import { registerReadFile, shownFileType } from "../partner/read-file";
 import { searchIndex } from "../search-index";
 import { matchesOf } from "../searches";
 import { workspace, type OutsideAccess } from "../workspace";
@@ -56,8 +57,11 @@ interface ShownMessage {
   at: string;
   from: string;
   text: string;
-  /** The name of the file it shares. A file message's text is empty, unless it's a bot's, given a file after its text or cards. */
+  /** The name of the file it shares (read_file reads a picture). A file message's text is empty, unless it's a bot's, given a file after its text or cards. */
   file?: string;
+  /** The type and size in bytes of that file, which tell whether read_file can read it. */
+  file_type?: string;
+  file_size?: number;
   edited?: true;
   /** For a reply, the id of the message whose thread it's in, which read_thread reads. */
   reply_to?: string;
@@ -79,7 +83,7 @@ function shownMessage({ id, createdAt, creator, body, plainText, cards, attachme
     at: createdAt,
     from: creator.name,
     text: onlyFile ? "" : cut(plainText.trim()),
-    ...(attachment && { file: attachment.name }),
+    ...(attachment && { file: attachment.name, file_type: shownFileType(attachment.contentType), file_size: attachment.byteSize }),
     ...(editedAt !== null && { edited: true as const }),
     ...(parentId !== undefined && { reply_to: parentId }),
     ...(thread && { replies: thread.count }),
@@ -278,4 +282,5 @@ export function registerTools(server: McpServer, env: Env, access: OutsideAccess
     }
   }
   registerPairTools(server, env, access);
+  registerReadFile(server, env, access);
 }
