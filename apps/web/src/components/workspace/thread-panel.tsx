@@ -1,3 +1,4 @@
+import { AgentsComposerGate } from "@/partner/agents-gate";
 import { useCallback, useContext, useEffect, useEffectEvent, useMemo, useRef, type ReactNode } from "react";
 import type { Me, Message, Room } from "@ember/protocol";
 import { ArrowLeft, Bell, BellOff, ChatBubbleEmpty, MoreHoriz, Xmark } from "@/components/icons/iconoir";
@@ -263,6 +264,7 @@ export function ThreadReplies({ room, name, me, thread, offline, deleted, roomNo
         <RoomDeleted />
       ) : (
         parent !== null && (
+          <AgentsComposerGate roomId={room.id}>
           <Composer
             ref={composer}
             roomId={room.id}
@@ -282,6 +284,7 @@ export function ThreadReplies({ room, name, me, thread, offline, deleted, roomNo
             onCommand={onCommand}
             scheduling={scheduling}
           />
+          </AgentsComposerGate>
         )
       )}
     </>
