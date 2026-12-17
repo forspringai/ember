@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { act, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useUpdated } from "@/hooks/use-updated";
@@ -91,7 +92,7 @@ describe("holdsUnsent", () => {
 // The tripwire for the hook (docs/forspring-layer.md, "A tab left open"): the workspace mounts it beside the notice.
 describe("the hook", () => {
   it("is mounted in the workspace", () => {
-    const source = readFileSync(new URL("../components/workspace/workspace.tsx", import.meta.url), "utf8");
+    const source = readFileSync(resolve(__dirname, "../components/workspace/workspace.tsx"), "utf8");
     expect(source, "UPSTREAM SYNC: workspace.tsx no longer mounts <AutoReloadOnUpdate />: put it back beside <UpdatedNotice /> (docs/forspring-layer.md, A tab left open)").toContain("<AutoReloadOnUpdate />");
   });
 });
