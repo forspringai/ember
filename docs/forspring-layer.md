@@ -150,6 +150,20 @@ tripwire test (`apps/worker/test/forspring-layer.test.ts`) has one test per row 
 | `apps/web/src/components/workspace/thread-panel.tsx` | `ThreadPanel`, under the header | `<FollowingAgents>`: which agents follow the thread, and Stop following |
 | `apps/web/src/partner/partner-card.tsx` | `PartnerCard`, its end | Mounts `PairsCard` |
 
+## A tab left open reloads itself
+
+Ember already notices that it has been updated (`hooks/use-updated.ts`) and shows a notice that asks for a click.
+A tab nobody looks at, or a notice that was closed, stays on the old version, so the people of this copy saw screens
+that had since changed. `apps/web/src/partner/app-version.tsx` (`AutoReloadOnUpdate`) reloads the page itself once
+`useUpdated()` says so, only when nothing would be lost: no text or attachment in an editor or a field, no call, no
+dialog open. It looks again every 15 seconds and when the tab is shown or hidden, and reloads at most once in five
+minutes, so a version that never matches can't loop. Where it can't, Ember's notice is as it was. Test:
+`apps/web/src/partner/app-version.test.tsx` (the logic, and the tripwire for the hook).
+
+| File | Where | What the hook does |
+|---|---|---|
+| `apps/web/src/components/workspace/workspace.tsx` | beside `<UpdatedNotice />`, and its import | Mounts `<AutoReloadOnUpdate />`, which draws nothing |
+
 ## Branding (Forspring Agent Chat)
 
 This copy is named and drawn as Forspring Agent Chat. Most of it is settings, not code: the workspace name, the logo

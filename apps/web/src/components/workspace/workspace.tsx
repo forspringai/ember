@@ -52,6 +52,7 @@ import { settingsNotifications } from "./settings-notifications";
 import { Sidebar } from "./sidebar";
 import { TopBar } from "./top-bar";
 import { UpdatedNotice } from "./updated-notice";
+import { AutoReloadOnUpdate } from "@/partner/app-version";
 import { WelcomePage } from "./welcome-page";
 
 type RarePages = typeof import("./pages");
@@ -1200,6 +1201,7 @@ export function Workspace({ me, workspaceName, emailConfigured = true, onEmailCo
             <Notices>
               <MovedNotice />
               <UpdatedNotice />
+              <AutoReloadOnUpdate />
             </Notices>
             {hangsOn && invitations.length > 0 && (
               <RarePage
