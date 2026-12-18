@@ -37,6 +37,19 @@ function serverFor(env: Env, access: OutsideAccess): McpServer {
  */
 export class OutsideAi extends DurableObject<Env> {
   async answer(request: Request, access: OutsideAccess): Promise<Response> {
+    const started = Date.now();
+    const method = await methodOf(request);
+    let status = 500;
+    try {
+      const response = await this.answered(request, access);
+      status = response.status;
+      return response;
+    } finally {
+      console.log(requestLine(method, status, Date.now() - started));
+    }
+  }
+
+  private async answered(request: Request, access: OutsideAccess): Promise<Response> {
     const events = await answerEvents(this.env, request, access);
     if (events) return events;
     // No streams stay open: each request is answered and done with, so an object lives no longer than its answer.
@@ -45,6 +58,27 @@ export class OutsideAi extends DurableObject<Env> {
     return new Response(await response.arrayBuffer(), response);
   }
 }
+
+/**
+ * The protocol method a request asks (`tools/call`, `server/discover`...), read from a copy so the request is untouched, or
+ * "none" when it isn't a call with one, "batch" for a list of calls, "other" for a name that isn't a plain method name.
+ * Only this word is ever kept: never the body, the token or the arguments.
+ */
+export async function methodOf(request: Request): Promise<string> {
+  if (request.method !== "POST") return "none";
+  try {
+    const body: unknown = await request.clone().json();
+    if (Array.isArray(body)) return "batch";
+    const method = typeof body === "object" && body !== null ? (body as { method?: unknown }).method : undefined;
+    if (typeof method !== "string") return "none";
+    return /^[A-Za-z][A-Za-z0-9_./-]{0,63}$/.test(method) ? method : "other";
+  } catch {
+    return "none";
+  }
+}
+
+/** The one line kept of each request an AI app made: its method, the status answered and how long it took, in ms. */
+export const requestLine = (method: string, status: number, ms: number) => `mcp method=${method} status=${status} ms=${ms}`;
 
 /** Logs that answering an app failed, by the kind of failure alone, as what an app sends isn't Ember's to write down. */
 function logged(error: Error): void {
