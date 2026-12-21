@@ -1,0 +1,12 @@
+{
+  "id": "e34",
+  "title": "Ember: a sanctioned agent sign-in route for our own proof personas (like as-test-person)",
+  "description": "Found 21 Dec (lead-flowspring, t49 decision B): every Ember API write needs the browser's own Sec-Fetch-Site: same-origin (apps/worker/src/auth.ts isCrossSite; a script gets HTTP 422 'Requests from other sites are refused'), so a script cannot sign in as a test persona; the interim route (bin/ember-shot candidate) drives the real page form in a worker-box browser, signing in through a password reset by code (one mail, a new random password per run, stored in Doppler appspring/dev_ember-personas). Product answer wanted from cos: an operator-only route for OUR proof personas (a short-lived token or an operator-minted session for accounts on an allow-list), not a bypass of the CSRF rule for ordinary users. ACCEPTANCE: a test persona can be signed in by a script without a mail and without a typed password; the CSRF rule stays for everyone else; a test proves both. Pace-held P3.",
+  "status": "open",
+  "priority": 3,
+  "type": "task",
+  "owner": "peter@engelbrecht.dk",
+  "created_by": "peter@engelbrecht.dk",
+  "created_at": "2026-12-21T10:00:22.956211144Z",
+  "updated_at": "2026-12-21T10:00:22.956211144Z"
+}
