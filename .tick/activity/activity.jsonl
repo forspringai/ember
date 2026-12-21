@@ -1,2 +1,3 @@
 {"ts":"2026-12-18T15:33:10.707498923Z","tick":"gxr","action":"create","actor":"lead-flowspring","data":{"priority":2,"title":"Partner chat on Ember: partner role, paired agent rooms, events (epic uzr)","type":"epic"}}
 {"ts":"2026-12-21T10:00:22.956620246Z","tick":"e34","action":"create","actor":"peter@engelbrecht.dk","data":{"priority":3,"title":"Ember: a sanctioned agent sign-in route for our own proof personas (like as-test-person)","type":"task"}}
+{"ts":"2026-12-21T11:16:14.706393663Z","tick":"skg","action":"create","actor":"peter@engelbrecht.dk","data":{"priority":3,"title":"Ember agent badge: readable at list/phone size (design option: bigger chip, or a text label)","type":"task"}}

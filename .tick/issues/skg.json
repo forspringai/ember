@@ -1,0 +1,12 @@
+{
+  "id": "skg",
+  "title": "Ember agent badge: readable at list/phone size (design option: bigger chip, or a text label)",
+  "description": "Finding 21 Dec (cos 13291), evidence: coordinator areas/comms/ember-web-2026-12-17/live-badge-2026-12-21/ (live chat.forspring.ai as test persona Proof Partner A, each picture opened). At 1440 the DM list shows proof-a-agent with a chip on its avatar corner (ember #12, the Spring head) but the chip is about 10 px: the Spring-head glyph cannot be read; the readable cue is the second line 'agent of Proof Partner A'. At 390 the app opens the DM thread and the list sits behind the menu, so the badge is not visible on the phone landing view at all. Design question for lead-brand/lead-ui: make the avatar chip larger (and keep the 16 px minimum of the brand rule), and/or add a short text label 'agent' next to the name in the list and mention picker, so the distinction people vs agents reads without zooming. ACCEPTANCE: in a live picture at 1440 and 390 (menu open) the agent row is unmistakably an agent (glyph or label readable at actual size), light+dark; pics-check ok. Pace-held, P3.",
+  "status": "open",
+  "priority": 3,
+  "type": "task",
+  "owner": "peter@engelbrecht.dk",
+  "created_by": "peter@engelbrecht.dk",
+  "created_at": "2026-12-21T11:16:14.705715873Z",
+  "updated_at": "2026-12-21T11:16:14.705715873Z"
+}
