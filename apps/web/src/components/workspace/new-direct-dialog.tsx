@@ -315,7 +315,7 @@ export function NewDirectDialog({ opener, me, reloadPeople, askForRoom, onClose,
                   onClick={() => pick(person)}
                   className="flex min-h-14 w-full cursor-pointer items-center gap-3 rounded-[9px] px-2 py-2.5 text-start text-foreground hover:bg-hover aria-selected:bg-hover"
                 >
-                  <UserAvatar user={person} />
+                  <UserAvatar user={person} said />
                   <span className="min-w-0 wrap-anywhere">
                     {nameOf(person)}
                     {person.username && <span className="text-muted-foreground"> @{person.username}</span>}

@@ -16,6 +16,7 @@ import { hangLasted, hangPlace, inItsHang, wereInItsHang } from "@/lib/hang-peop
 import { isHidden } from "@/lib/involvement";
 import { dateTimeLabel, hangStartedLabel, timeLabel } from "@/lib/messages";
 import { cn } from "@/lib/utils";
+import { AgentsAmong } from "@/partner/agent-of";
 import { HangsContext, NO_HANGS } from "./hang-button";
 import { Faces, JoinHang, LiveBadge } from "./hang-message";
 import { repliesLabel } from "./message-item";
@@ -228,10 +229,13 @@ function RoomTile({ room, meId, live = false }: { room: SidebarRoom; meId: UserI
   const members = membersShown(room, meId);
   if (members.length === 1) return <UserAvatar user={members[0]!} square className="size-9 shrink-0" />;
   return (
-    <span aria-hidden className="grid size-9 shrink-0 grid-cols-2 place-content-center gap-0.5">
-      {members.slice(0, MAX_TILE_FACES).map((member) => (
-        <UserAvatar key={member.id} user={member} className="size-[17px]" />
-      ))}
-    </span>
+    <>
+      <span aria-hidden className="grid size-9 shrink-0 grid-cols-2 place-content-center gap-0.5">
+        {members.slice(0, MAX_TILE_FACES).map((member) => (
+          <UserAvatar key={member.id} user={member} className="size-[17px]" />
+        ))}
+      </span>
+      <AgentsAmong users={members.slice(0, MAX_TILE_FACES)} />
+    </>
   );
 }

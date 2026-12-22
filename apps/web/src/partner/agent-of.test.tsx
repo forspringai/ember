@@ -10,7 +10,7 @@ import { NewDirectDialog } from "@/components/workspace/new-direct-dialog";
 import { PeopleList } from "@/components/workspace/people-list";
 import { AvatarLink, UserAvatar } from "@/components/workspace/user-avatar";
 import { readFileSync } from "node:fs";
-import { AgentOfLine, AgentOfTag, agentOf } from "./agent-of";
+import { AgentOfLine, AgentOfTag, AgentsAmong, agentOf } from "./agent-of";
 
 // Agents are visibly distinct from people (docs/forspring-layer.md): each place that names someone shows
 // "agent of <owner>" and the chip on the avatar for an account that belongs to a person, and nothing for a person.
@@ -106,17 +106,18 @@ describe("the @ prompt", () => {
 });
 
 describe("the chip's size", () => {
-  it("is 45% of the avatar, hidden on one under 36px, with the icon filling most of it", () => {
+  it("is 45% of the avatar, hidden on one under 44px, with the icon filling most of it", () => {
     const { container } = render(withPeople(<UserAvatar user={robot} />));
     const chip = container.querySelector("[data-agent-corner]")!;
-    expect(chip).toHaveClass("hidden", "@min-[36px]:grid", "size-[45%]", "ring-2", "ring-background");
-    expect(chip.parentElement).toHaveClass("@container");
+    expect(chip).toHaveClass("hidden", "@min-[44px]:grid", "size-[45%]", "ring-2", "ring-background");
+    expect(chip.parentElement).toHaveClass("@container", "absolute", "inset-0");
     expect(chip.querySelector("svg")).toHaveClass("size-[80%]");
     expect(chip.querySelector("svg[data-spring-head]")?.getAttribute("viewBox")).toBe("-160 -192 320 320");
   });
-  it("is measured by the link where the avatar is one", () => {
-    const { container } = render(withPeople(<AvatarLink user={robot} />));
-    expect(container.querySelector("[data-agent-corner]")!.parentElement).toHaveClass("@container");
+  it("is measured by a layer of its own, not by the avatar, which would lose its baseline", () => {
+    const { container } = render(withPeople(<><UserAvatar user={robot} /><AvatarLink user={robot} /></>));
+    for (const avatar of container.children) expect(avatar).not.toHaveClass("@container");
+    expect(container.querySelectorAll(".\\@container > [data-agent-corner]")).toHaveLength(2);
   });
   it("is left off a mention's avatar in a line of text, whose words say it", () => {
     const { container } = render(withPeople(<><UserAvatar user={robot} corner={false} /><AvatarLink user={robot} corner={false} /></>));
@@ -152,5 +153,41 @@ describe("the @ prompt's pill", () => {
     expect(rule).not.toContain("max-inline-size");
     expect(rule).not.toContain("text-overflow");
     expect(rule).toContain("white-space: normal");
+  });
+});
+
+describe("an avatar with no words beside it", () => {
+  it("says whose agent it is in its tooltip and to screen readers, and nothing of a person", () => {
+    const { container } = render(withPeople(<><a href="/robot"><UserAvatar user={robot} /> {robot.name}</a><UserAvatar user={ada} /></>));
+    expect(container.querySelectorAll("[title]")).toHaveLength(1);
+    expect(screen.getByRole("link", { name: /^agent of Ada Lovelace Ada's Agent$/ })).toBeInTheDocument();
+  });
+  it("leaves it to the words where the place has them", () => {
+    const { container } = render(withPeople(<UserAvatar user={robot} said />));
+    expect(container.querySelector("[title]")).toBeNull();
+  });
+  it("says it once in the New direct message picker", () => {
+    const me = { id: ada.id, name: ada.name, administrator: false };
+    render(withPeople(<NewDirectDialog opener={null} me={me} reloadPeople={async () => {}} askForRoom={vi.fn()} onClose={vi.fn()} onLeftOut={vi.fn()} onFailed={vi.fn()} />));
+    const option = within(screen.getByRole("listbox", { name: "People" })).getAllByRole("option").find((one) => one.textContent?.includes(robot.name))!;
+    expect(option.querySelector("[title]")).toBeNull();
+  });
+});
+
+describe("a row of faces, which screen readers don't hear", () => {
+  it("is followed by which are agents and whose, and by nothing where none is", () => {
+    const { container, rerender } = render(withPeople(<AgentsAmong users={[ada, robot]} />));
+    expect(container).toHaveTextContent(/^Ada's Agent: agent of Ada Lovelace$/);
+    rerender(withPeople(<AgentsAmong users={[ada]} />));
+    expect(container).toBeEmptyDOMElement();
+  });
+});
+
+describe("the pill in the name line", () => {
+  it("leaves 2px above and below the head, and stands on its words' baseline", () => {
+    const { container } = render(withPeople(<AgentOfTag user={robot} />));
+    expect(container.firstElementChild).toHaveClass("py-0.5", "-my-px");
+    expect(container.querySelector("svg[data-spring-head]")).toHaveClass("h-4");
+    expect(screen.getByText("agent of Ada Lovelace")).toHaveClass("self-baseline");
   });
 });

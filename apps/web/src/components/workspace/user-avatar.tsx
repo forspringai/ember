@@ -5,7 +5,7 @@ import { PeopleContext, type People } from "@/hooks/use-directory";
 import { usePersonCard } from "@/hooks/use-person-card";
 import { personPath } from "@/hooks/use-route";
 import { cn } from "@/lib/utils";
-import { AgentCorner } from "@/partner/agent-of";
+import { AgentCorner, agentOf } from "@/partner/agent-of";
 import { isAgent } from "./agent-badge";
 
 /** How many drawings are kept: more people than a page shows at once, so a tab left open doesn't keep everyone it has shown. */
@@ -53,6 +53,8 @@ interface Props {
   label?: string;
   /** Whether an agent's avatar has the chip on its corner (partner layer); a link draws its own, so that its image stays its child. */
   corner?: boolean;
+  /** Whether the place says "agent of <owner>" in words beside it (partner layer), so that the avatar needn't, in its tooltip and to screen readers. */
+  said?: boolean;
 }
 
 /**
@@ -64,7 +66,7 @@ interface Props {
  * show people as squares with 6px corners, and the rail and presence as circles; a bot, @ember among
  * them, is a circle everywhere.
  */
-export function UserAvatar({ user, className, square = false, lazy = false, label, corner = true }: Props) {
+export function UserAvatar({ user, className, square = false, lazy = false, label, corner = true, said = false }: Props) {
   const listed = useContext(PeopleContext).get(user.id);
   const served = listed?.avatarUrl ?? user.avatarUrl;
   const [failed, setFailed] = useState<string | null>(null);
@@ -97,7 +99,11 @@ export function UserAvatar({ user, className, square = false, lazy = false, labe
   // An agent's avatar has the chip on its corner (partner layer), so the image is wrapped, and the wrapper takes the place's classes.
   if (!owner) return image;
   return (
-    <span className={cn("@container relative inline-block size-9 shrink-0", className, "rounded-full")}>
+    <span
+      // A title alone isn't read out as part of what the avatar is in.
+      {...(said ? undefined : { title: agentOf(owner.name), ...(label === undefined && { role: "img", "aria-label": agentOf(owner.name) }) })}
+      className={cn("relative inline-block size-9 shrink-0", className, "rounded-full")}
+    >
       {image}
       <AgentCorner owner={owner} labelled={label !== undefined} />
     </span>
@@ -120,7 +126,7 @@ const TOUCH_REACH = {
   none: "",
 };
 
-interface LinkProps extends Props {
+interface LinkProps extends Omit<Props, "said"> {
   /** How far around it takes taps on touch screens. */
   reach?: keyof typeof TOUCH_REACH;
   /** Whether it opens the person's card, where the workspace has them, as the avatars in messages do (`usePersonCard`). */
@@ -144,7 +150,7 @@ export function AvatarLink({ user, className, square = false, lazy, label, reach
       className={cn(
         // One row and column the link's size: a row sized by its content would grow to a portrait photo's
         // height, past the link.
-        "@container relative grid shrink-0 grid-cols-1 grid-rows-1 bg-background hover:not-active:brightness-70",
+        "relative grid shrink-0 grid-cols-1 grid-rows-1 bg-background hover:not-active:brightness-70",
         square ? "rounded-[6px]" : "rounded-full",
         TOUCH_REACH[reach],
         className,

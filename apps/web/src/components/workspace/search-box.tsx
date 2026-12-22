@@ -684,7 +684,7 @@ function OptionContent({ option, search, names, me }: { option: Option; search: 
     case "person":
       return (
         <>
-          <UserAvatar user={option.person} className="size-5 shrink-0" />
+          <UserAvatar user={option.person} said className="size-5 shrink-0" />
           <span className="truncate">{option.person.id === me.id ? `Me (${me.name})` : option.person.name}</span>
           <AgentOfTag user={option.person} className="ms-0 min-w-0 shrink" />
         </>

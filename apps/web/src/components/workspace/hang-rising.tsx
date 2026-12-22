@@ -1,9 +1,10 @@
-import type { CSSProperties } from "react";
+import { useContext, type CSSProperties } from "react";
 import type { UserId } from "@ember/protocol";
-import { useNameOf } from "@/hooks/use-directory";
+import { PeopleContext, useNameOf } from "@/hooks/use-directory";
 import { useReactions } from "@/hooks/use-hang";
 import { reactInHang, type JoinedHang } from "@/lib/hang-store";
 import { cn } from "@/lib/utils";
+import { agentOf } from "@/partner/agent-of";
 import { UserAvatar } from "./user-avatar";
 
 /**
@@ -36,6 +37,7 @@ const PILL = "flex h-8 cursor-pointer items-center gap-1.5 rounded-full border b
 export function RisingReactions({ hang }: { hang: JoinedHang }) {
   const { rising, runs } = useReactions();
   const nameOf = useNameOf();
+  const people = useContext(PeopleContext);
   const inHang = (userId: UserId) => hang.people.find(({ user }) => user.id === userId)?.user;
   return (
     <div className="pointer-events-none absolute inset-0 @container overflow-hidden">
@@ -63,10 +65,11 @@ export function RisingReactions({ hang }: { hang: JoinedHang }) {
             const user = inHang(first);
             if (!user) return null;
             const you = first === hang.you?.id;
+            const owner = people.get(user.id)?.owner;
             const count = more > 0 ? ` + ${more}` : "";
             return (
               <li key={emoji}>
-                <button type="button" title={`React with ${emoji} too`} aria-label={`${you ? "You" : nameOf(user)}${count} ${emoji}: react with ${emoji} too`} onClick={() => reactInHang(emoji)} className={PILL}>
+                <button type="button" title={`React with ${emoji} too`} aria-label={`${you ? "You" : nameOf(user)}${owner && !you ? ` (${agentOf(owner.name)})` : ""}${count} ${emoji}: react with ${emoji} too`} onClick={() => reactInHang(emoji)} className={PILL}>
                   {you ? "You" : <UserAvatar user={user} className="size-5" />}
                   {count && <span>{count.trim()}</span>}
                   <span className="text-base leading-none">{emoji}</span>

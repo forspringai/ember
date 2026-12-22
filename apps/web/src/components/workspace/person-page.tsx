@@ -309,7 +309,7 @@ function Avatar({ person }: { person: Person }) {
   const banned = person.status === "banned";
   return (
     <div className="relative mx-auto grid size-[5ch] place-items-center rounded-full bg-white text-[2.4rem]">
-      <UserAvatar user={person} label="Profile avatar" className={cn("col-start-1 row-start-1 size-[5ch]", banned && "opacity-50")} />
+      <UserAvatar user={person} said label="Profile avatar" className={cn("col-start-1 row-start-1 size-[5ch]", banned && "opacity-50")} />
       {banned && <Prohibition className="absolute inset-0 size-full" />}
     </div>
   );
