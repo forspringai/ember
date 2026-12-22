@@ -1255,3 +1255,15 @@ describe("Hide a room", () => {
     expect(directRows().map((row) => row.textContent)).toEqual(["Direct message with Grace"]);
   });
 });
+
+describe("a DM with an account that belongs to a person", () => {
+  it("shows no presence, as one with an AI agent, while a person's does", () => {
+    const listing = (user: User, more: Partial<DirectoryUser> = {}): DirectoryUser => ({ ...user, bio: null, role: "member", status: "active", avatarUrl: `/users/${user.id}/avatar`, ...more });
+    const people = [listing(ada!), listing(grace!, { owner: { id: linus!.id, name: linus!.name } }), listing(linus!)];
+    const { container } = renderSidebar({ rooms: [direct("d1", [ada!, grace!]), direct("d2", [ada!, linus!])] }, EMBER, people, [ada!.id]);
+    expect(directRows()).toHaveLength(2);
+    expect(container.querySelectorAll("[data-presence]")).toHaveLength(1);
+    expect(directRows().find((row) => row.textContent?.includes("Grace"))!.querySelector("[data-presence]")).toBeNull();
+    expect(directRows().find((row) => row.textContent?.includes("Linus"))!.querySelector("[data-presence]")).not.toBeNull();
+  });
+});

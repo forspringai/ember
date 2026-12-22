@@ -16,7 +16,7 @@ import { apart, inDirectOrder, inSections, inSidebarOrder, isQuietWelcome, marke
 import { cn } from "@/lib/utils";
 import { useWithoutAgentsTabs } from "@/partner/pairs";
 import { AgentBadge, useIsWithAgent } from "./agent-badge";
-import { AgentOfLine } from "@/partner/agent-of";
+import { AgentOfLine, useOwnerOf } from "@/partner/agent-of";
 import { NavigationIcon } from "./navigation-icon";
 import { opensNewDirect } from "./new-direct-dialog";
 import { PausedMark } from "./paused-mark";
@@ -501,7 +501,9 @@ function DirectRow({ room, meId, current, unreadId, mutedId, hang, onClick }: Di
   const members = membersShown(room, meId);
   // An AI agent has no presence, though @ember's isn't listed as a bot until the directory has loaded.
   const alone = members.length === 1 && !isWithAgent(room) ? members[0]! : undefined;
-  const presence = alone ? presenceOf(alone) : null;
+  // Nor has an account that belongs to a person (partner layer), which would show as away for good.
+  const owned = useOwnerOf(members[0] ?? { id: "" }) !== undefined;
+  const presence = alone && !owned ? presenceOf(alone) : null;
   const paused = usePausedUntil(alone?.id) !== null;
   const presenceWords = presenceWordsOf(presence, paused);
   const count = unreadId ? room.unreadCount : undefined;

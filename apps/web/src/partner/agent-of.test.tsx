@@ -106,12 +106,17 @@ describe("the @ prompt", () => {
 });
 
 describe("the chip's size", () => {
-  it("is 45% of the avatar, at least 10px, with the icon filling most of it", () => {
+  it("is 45% of the avatar, hidden on one under 36px, with the icon filling most of it", () => {
     const { container } = render(withPeople(<UserAvatar user={robot} />));
     const chip = container.querySelector("[data-agent-corner]")!;
-    expect(chip).toHaveClass("size-[max(10px,45%)]", "ring-2", "ring-background");
+    expect(chip).toHaveClass("hidden", "@min-[36px]:grid", "size-[45%]", "ring-2", "ring-background");
+    expect(chip.parentElement).toHaveClass("@container");
     expect(chip.querySelector("svg")).toHaveClass("size-[80%]");
     expect(chip.querySelector("svg[data-spring-head]")?.getAttribute("viewBox")).toBe("-160 -192 320 320");
+  });
+  it("is measured by the link where the avatar is one", () => {
+    const { container } = render(withPeople(<AvatarLink user={robot} />));
+    expect(container.querySelector("[data-agent-corner]")!.parentElement).toHaveClass("@container");
   });
   it("is left off a mention's avatar in a line of text, whose words say it", () => {
     const { container } = render(withPeople(<><UserAvatar user={robot} corner={false} /><AvatarLink user={robot} corner={false} /></>));
@@ -131,7 +136,11 @@ describe("AgentOfLine", () => {
     const lines = container.querySelectorAll("[data-agent-of-line]");
     expect(lines).toHaveLength(1);
     expect(lines[0]).toHaveTextContent("agent of Ada Lovelace");
-    expect(lines[0]).toHaveClass("block");
+    expect(lines[0]).toHaveClass("flex");
+    // The head is 16px tall, as the brand asks, and no part of the row's words.
+    const head = lines[0]!.querySelector("svg[data-spring-head]")!;
+    expect(head).toHaveClass("h-4", "w-5", "shrink-0");
+    expect(head).toHaveAttribute("aria-hidden", "true");
   });
 });
 

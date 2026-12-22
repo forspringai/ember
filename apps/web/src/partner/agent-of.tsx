@@ -46,29 +46,31 @@ export function AgentOfTag({ user, owner: given, className }: { user: Pick<User,
 
 /**
  * The chip on an agent's avatar's corner: the Spring head on the primary color, ringed in the background's so
- * it reads on any picture and in both themes. The avatar must be `relative`. It's 45% of the avatar's size,
- * never under 10px, and left off an avatar in a line of text (a mention's), where the "agent
- * of" words beside it say it. It's named only where `labelled`.
+ * it reads on any picture and in both themes. The avatar must be `relative` and an `@container`. It's 45% of
+ * the avatar's size, and hidden on an avatar under 36px, where it would be under 16px and its face a dot: there
+ * the head beside the "agent of" words says it. It's left off an avatar in a line of text (a mention's) too.
+ * It's named only where `labelled`.
  */
 export function AgentCorner({ owner, labelled = false }: { owner: Owner; labelled?: boolean }) {
   return (
     <span
       {...(labelled ? { role: "img", "aria-label": agentOf(owner.name) } : { "aria-hidden": true })}
       data-agent-corner=""
-      className="pointer-events-none absolute -end-[14%] -bottom-[14%] z-[1] grid size-[max(10px,45%)] place-items-center rounded-full bg-primary text-primary-foreground ring-2 ring-background"
+      className="pointer-events-none absolute -end-[14%] -bottom-[14%] z-[1] hidden size-[45%] place-items-center rounded-full bg-primary text-primary-foreground ring-2 ring-background @min-[36px]:grid"
     >
       <SpringHead shape="square" className="size-[80%]" />
     </span>
   );
 }
 
-/** "agent of <owner>" on a line of its own, small, under an agent's name, wrapping rather than cut; nothing for a person. */
+/** The Spring head and "agent of <owner>" on a line of its own, small, under an agent's name, wrapping rather than cut; nothing for a person. */
 export function AgentOfLine({ user }: { user: Pick<User, "id"> }) {
   const owner = useOwnerOf(user);
   if (!owner) return null;
   return (
-    <span data-agent-of-line="" className="block text-[11px] leading-4 font-normal text-message-muted">
-      {agentOf(owner.name)}
+    <span data-agent-of-line="" className="flex items-start gap-1 text-[11px] leading-4 font-normal text-message-muted">
+      <SpringHead shape="tight" className="h-4 w-5 shrink-0" />
+      <span className="min-w-0">{agentOf(owner.name)}</span>
     </span>
   );
 }

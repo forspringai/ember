@@ -97,7 +97,7 @@ export function UserAvatar({ user, className, square = false, lazy = false, labe
   // An agent's avatar has the chip on its corner (partner layer), so the image is wrapped, and the wrapper takes the place's classes.
   if (!owner) return image;
   return (
-    <span className={cn("relative inline-block size-9 shrink-0", className, "rounded-full")}>
+    <span className={cn("@container relative inline-block size-9 shrink-0", className, "rounded-full")}>
       {image}
       <AgentCorner owner={owner} labelled={label !== undefined} />
     </span>
@@ -144,7 +144,7 @@ export function AvatarLink({ user, className, square = false, lazy, label, reach
       className={cn(
         // One row and column the link's size: a row sized by its content would grow to a portrait photo's
         // height, past the link.
-        "relative grid shrink-0 grid-cols-1 grid-rows-1 bg-background hover:not-active:brightness-70",
+        "@container relative grid shrink-0 grid-cols-1 grid-rows-1 bg-background hover:not-active:brightness-70",
         square ? "rounded-[6px]" : "rounded-full",
         TOUCH_REACH[reach],
         className,
