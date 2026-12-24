@@ -775,6 +775,43 @@ describe("keeping a picked agent to its pairs", () => {
   });
 });
 
+describe("what a repair costs", () => {
+  /** How many times the Workspace asks its database while `repair` sets the pairs right. */
+  const roundTripsOfRepair = () =>
+    runInDurableObject(workspaceStub(), async (instance: unknown) => {
+      const db = (instance as any).db;
+      let asked = 0;
+      for (const method of ["all", "run", "batch"] as const) {
+        const real = db[method].bind(db);
+        vi.spyOn(db, method).mockImplementation((...args: any[]) => ((asked += 1), real(...args)));
+      }
+      await (instance as any).pairs.repair(true);
+      return asked;
+    });
+
+  it("asks the database seven times at most for two pairs that are already right", async () => {
+    // The pairs, then for each pair what it reads, what its agents read, and the wall (`partner/wall.ts`): four
+    // agents, Alpha's three alike, are compared once a pair.
+    expect(await roundTripsOfRepair()).toBeLessThanOrEqual(7);
+    expect(await workspaceSql("SELECT count(*) AS n FROM memberships WHERE room_id IN (?, ?)", w.alpha.peopleRoomId, w.alpha.agentsRoomId)).toEqual([{ n: 12 }]);
+  });
+
+  it("still writes what isn't right: a picked agent let into open rooms, and a follow kept for someone not in the room", async () => {
+    const { pat, quinn, patAgent, alpha } = w;
+    await workspaceSql("UPDATE users SET rooms_picked = 0 WHERE id = ?", patAgent.agent.user.id);
+    await workspaceSql(
+      "INSERT INTO partner_agent_follows (agent_id, room_id, thread_id, owner_id, following, everyone, started_at, last_activity_at) VALUES (?, ?, 'a-thread', ?, 1, 0, 'now', 'now')",
+      patAgent.agent.user.id,
+      alpha.peopleRoomId,
+      quinn.user.id,
+    );
+    await roundTripsOfRepair();
+    expect(await workspaceSql("SELECT rooms_picked FROM users WHERE id = ?", patAgent.agent.user.id)).toEqual([{ rooms_picked: 1 }]);
+    expect(await workspaceSql("SELECT count(*) AS n FROM partner_agent_follows")).toEqual([{ n: 0 }]);
+    expect(await isIn(pat.user.id, alpha.agentsRoomId)).toBe(true);
+  });
+});
+
 describe("an agent in more than one pair", () => {
   it("is allowed only when every pair has the same partner: a partner pair and an internal one is refused", async () => {
     const { ada, bea, pat, cos, patAgent } = w;

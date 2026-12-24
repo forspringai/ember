@@ -29,8 +29,47 @@ export interface FollowRow {
   last_activity_at: string;
 }
 
+/** What a sync of a pair reads before it changes anything (`PairStore.pairState`). */
+export interface PairState {
+  /** Whether the two rooms are still a pair. */
+  linked: boolean;
+  peopleRoom: SharedRoom | null;
+  agentsRoom: SharedRoom | null;
+  /** Everyone in the People room, the people and bots of it (no one's agents), and the people alone. */
+  peopleMembers: UserId[];
+  everyone: UserId[];
+  humans: UserId[];
+  agentsMembers: UserId[];
+  /** The active agents picked for the pair whose owners are among `humans`. */
+  picked: UserId[];
+  /** Whether the People room holds follows that `dropStrayFollows` would forget. */
+  strayFollows: boolean;
+}
+
+/** What keeping an agent to its pairs (`PairsLayer.confine`) reads. */
+export interface AgentState {
+  /** Whose agent it is, if it is an active agent. */
+  ownerId: UserId | null;
+  roomsPicked: boolean;
+  pairs: PairedRoom[];
+  /** The rooms, not DMs, it is in. */
+  rooms: string[];
+  /** The DMs it is in that are not just it and its owner. */
+  strayDirects: string[];
+}
+
 const idsOf = (rows: Array<{ user_id: UserId }>) => rows.map((row) => row.user_id);
 const quietBefore = (at: string) => new Date(Date.parse(at) - FOLLOW_QUIET_MS).toISOString();
+const pairOf = (row: { people_room_id: string; agents_room_id: string }): PairedRoom => ({ pairId: row.agents_room_id, peopleRoomId: row.people_room_id, agentsRoomId: row.agents_room_id, tab: "people" });
+
+// The queries read on their own and in a batch with others.
+const ROOM_OF = `SELECT id, kind, name, icon FROM rooms WHERE id = ? AND kind <> 'direct'`;
+const MEMBERS_OF = `SELECT user_id FROM memberships WHERE room_id = ? ORDER BY user_id`;
+const PEOPLE_IN = `SELECT memberships.user_id FROM memberships JOIN users ON users.id = memberships.user_id WHERE memberships.room_id = ?1 AND users.owner_id IS NULL AND (?2 = 1 OR users.role <> 2) ORDER BY memberships.user_id`;
+const PAIRS_PICKED_FOR = `SELECT partner_pairs.people_room_id, partner_pairs.agents_room_id FROM partner_pair_agents AS picks JOIN partner_pairs ON partner_pairs.agents_room_id = picks.pair_id WHERE picks.agent_id = ? ORDER BY partner_pairs.agents_room_id`;
+const STRAY_FOLLOWS = `room_id = ?1 AND (
+     NOT EXISTS (SELECT 1 FROM memberships WHERE memberships.room_id = ?1 AND memberships.user_id = partner_agent_follows.agent_id)
+     OR NOT EXISTS (SELECT 1 FROM memberships WHERE memberships.room_id = ?1 AND memberships.user_id = partner_agent_follows.owner_id))`;
 
 export class PairStore {
   constructor(private readonly db: Db) {}
@@ -44,7 +83,46 @@ export class PairStore {
   /** Every pair, as its two rooms. */
   async all(): Promise<PairedRoom[]> {
     const rows = await this.db.all<{ people_room_id: string; agents_room_id: string }>(`SELECT people_room_id, agents_room_id FROM partner_pairs ORDER BY agents_room_id`);
-    return rows.map((row) => ({ pairId: row.agents_room_id, peopleRoomId: row.people_room_id, agentsRoomId: row.agents_room_id, tab: "people" as const }));
+    return rows.map(pairOf);
+  }
+
+  /**
+   * Everything a sync of `pair` reads before it changes anything, in one round trip: none of it depends on the
+   * rest, and read together it is all as of one moment.
+   */
+  async pairState(pair: PairedRoom): Promise<PairState> {
+    const [linked, people, agentsMembers, peopleRoom, agentsRoom, picked, strayFollows] = await this.db.batch([
+      statement(`SELECT 1 FROM partner_pairs WHERE agents_room_id = ?1 AND people_room_id = ?2`, pair.agentsRoomId, pair.peopleRoomId),
+      statement(
+        `SELECT memberships.user_id, users.id IS NOT NULL AND users.owner_id IS NULL AS person, users.role FROM memberships LEFT JOIN users ON users.id = memberships.user_id WHERE memberships.room_id = ? ORDER BY memberships.user_id`,
+        pair.peopleRoomId,
+      ),
+      statement(MEMBERS_OF, pair.agentsRoomId),
+      statement(ROOM_OF, pair.peopleRoomId),
+      statement(ROOM_OF, pair.agentsRoomId),
+      statement(
+        `SELECT users.id AS user_id FROM partner_pair_agents AS picks JOIN users ON users.id = picks.agent_id AND users.status = ${ACTIVE}
+           WHERE picks.pair_id = ?1 AND users.owner_id IN (
+             SELECT memberships.user_id FROM memberships JOIN users AS owners ON owners.id = memberships.user_id WHERE memberships.room_id = ?2 AND owners.owner_id IS NULL AND owners.role <> 2)
+           ORDER BY users.id`,
+        pair.pairId,
+        pair.peopleRoomId,
+      ),
+      statement(`SELECT 1 FROM partner_agent_follows WHERE ${STRAY_FOLLOWS} LIMIT 1`, pair.peopleRoomId),
+    ]);
+    const members = people as Array<{ user_id: UserId; person: number; role: number | null }>;
+    const everyone = members.filter((row) => row.person === 1);
+    return {
+      linked: linked!.length > 0,
+      peopleRoom: (peopleRoom![0] as SharedRoom | undefined) ?? null,
+      agentsRoom: (agentsRoom![0] as SharedRoom | undefined) ?? null,
+      peopleMembers: idsOf(members),
+      everyone: idsOf(everyone),
+      humans: idsOf(everyone.filter((row) => row.role !== null && row.role !== 2)),
+      agentsMembers: idsOf(agentsMembers as Array<{ user_id: UserId }>),
+      picked: idsOf(picked as Array<{ user_id: UserId }>),
+      strayFollows: strayFollows!.length > 0,
+    };
   }
 
   /** The pairs `userId` is in the People room of, all of them for `all`, with the People room's name. */
@@ -79,19 +157,20 @@ export class PairStore {
 
   /** A room as the sidebar shows it, or null. */
   async roomOf(roomId: string): Promise<SharedRoom | null> {
-    const [row] = await this.db.all<{ id: string; kind: SharedRoom["kind"]; name: string; icon: SharedRoom["icon"] }>(`SELECT id, kind, name, icon FROM rooms WHERE id = ? AND kind <> 'direct'`, roomId);
+    const [row] = await this.db.all<SharedRoom>(ROOM_OF, roomId);
     return row ?? null;
   }
 
   /** The members of `roomId` that belong to no one: people, and whatever else was put there that is no one's agent. */
   async peopleIn(roomId: string, withBots = true): Promise<UserId[]> {
-    return idsOf(
-      await this.db.all<{ user_id: UserId }>(
-        `SELECT memberships.user_id FROM memberships JOIN users ON users.id = memberships.user_id WHERE memberships.room_id = ?1 AND users.owner_id IS NULL AND (?2 = 1 OR users.role <> 2) ORDER BY memberships.user_id`,
-        roomId,
-        withBots ? 1 : 0,
-      ),
-    );
+    return idsOf(await this.db.all<{ user_id: UserId }>(PEOPLE_IN, roomId, withBots ? 1 : 0));
+  }
+
+  /** The people of each of `roomIds`, bots left out (`peopleIn`), in one round trip. */
+  async peopleInRooms(roomIds: readonly string[]): Promise<Map<string, UserId[]>> {
+    if (roomIds.length === 0) return new Map();
+    const rows = await this.db.batch(roomIds.map((roomId) => statement(PEOPLE_IN, roomId, 0)));
+    return new Map(roomIds.map((roomId, i) => [roomId, idsOf(rows[i] as Array<{ user_id: UserId }>)]));
   }
 
   /** Which of `ids` are agents picked for some pair. */
@@ -105,41 +184,39 @@ export class PairStore {
     return (await this.pairsPickedFor(agentId)).flatMap((pair) => [pair.peopleRoomId, pair.agentsRoomId]);
   }
 
-  /** The DMs `agentId` is in that are not just it and `ownerId`. */
-  async strayDirects(agentId: UserId, ownerId: UserId): Promise<string[]> {
-    return (
-      await this.db.all<{ room_id: string }>(
-        `SELECT memberships.room_id FROM memberships JOIN rooms ON rooms.id = memberships.room_id AND rooms.kind = 'direct'
-           WHERE memberships.user_id = ?1 AND (SELECT count(*) FROM memberships AS m WHERE m.room_id = memberships.room_id) <> 2
-              OR memberships.user_id = ?1 AND NOT EXISTS (SELECT 1 FROM memberships AS m WHERE m.room_id = memberships.room_id AND m.user_id = ?2)`,
-        agentId,
-        ownerId,
-      )
-    ).map((row) => row.room_id);
-  }
-
   // The agents picked for pairs.
-
-  /** The active agents picked for the pair whose owner is one of `ownerIds`. */
-  async pickedAgents(pairId: string, ownerIds: readonly UserId[]): Promise<UserId[]> {
-    if (ownerIds.length === 0) return [];
-    return idsOf(
-      await this.db.all<{ user_id: UserId }>(
-        `SELECT users.id AS user_id FROM partner_pair_agents AS picks JOIN users ON users.id = picks.agent_id AND users.status = ${ACTIVE}
-           WHERE picks.pair_id = ?1 AND users.owner_id IN (SELECT value FROM json_each(?2)) ORDER BY users.id`,
-        pairId,
-        JSON.stringify(ownerIds),
-      ),
-    );
-  }
 
   /** The pairs `agentId` is picked for. */
   async pairsPickedFor(agentId: UserId): Promise<PairedRoom[]> {
-    const rows = await this.db.all<{ people_room_id: string; agents_room_id: string }>(
-      `SELECT partner_pairs.people_room_id, partner_pairs.agents_room_id FROM partner_pair_agents AS picks JOIN partner_pairs ON partner_pairs.agents_room_id = picks.pair_id WHERE picks.agent_id = ? ORDER BY partner_pairs.agents_room_id`,
-      agentId,
+    return (await this.db.all<{ people_room_id: string; agents_room_id: string }>(PAIRS_PICKED_FOR, agentId)).map(pairOf);
+  }
+
+  /** What keeping each of `agentIds` to its pairs reads, all in one round trip. */
+  async agentStates(agentIds: readonly UserId[]): Promise<Map<UserId, AgentState>> {
+    if (agentIds.length === 0) return new Map();
+    const rows = await this.db.batch(
+      agentIds.flatMap((agentId) => [
+        statement(`SELECT owner_id, status, rooms_picked FROM users WHERE id = ?`, agentId),
+        statement(PAIRS_PICKED_FOR, agentId),
+        statement(`SELECT memberships.room_id FROM memberships JOIN rooms ON rooms.id = memberships.room_id AND rooms.kind <> 'direct' WHERE memberships.user_id = ?`, agentId),
+        // The DMs that are not just it and its owner.
+        statement(
+          `SELECT memberships.room_id FROM memberships JOIN rooms ON rooms.id = memberships.room_id AND rooms.kind = 'direct'
+             WHERE memberships.user_id = ?1 AND (SELECT count(*) FROM memberships AS m WHERE m.room_id = memberships.room_id) <> 2
+                OR memberships.user_id = ?1 AND NOT EXISTS (SELECT 1 FROM memberships AS m WHERE m.room_id = memberships.room_id AND m.user_id = (SELECT owner_id FROM users WHERE id = ?1))`,
+          agentId,
+        ),
+      ]),
     );
-    return rows.map((row) => ({ pairId: row.agents_room_id, peopleRoomId: row.people_room_id, agentsRoomId: row.agents_room_id, tab: "people" as const }));
+    const roomIds = (found: unknown[] | undefined) => (found as Array<{ room_id: string }>).map((row) => row.room_id);
+    return new Map(
+      agentIds.map((agentId, i) => {
+        const [user, pairs, rooms, strayDirects] = rows.slice(4 * i, 4 * i + 4);
+        const row = user![0] as { owner_id: UserId | null; status: number; rooms_picked: number } | undefined;
+        const ownerId = row?.status === ACTIVE ? row.owner_id : null;
+        return [agentId, { ownerId, roomsPicked: row?.rooms_picked === 1, pairs: (pairs as Array<{ people_room_id: string; agents_room_id: string }>).map(pairOf), rooms: roomIds(rooms), strayDirects: roomIds(strayDirects) }];
+      }),
+    );
   }
 
   async pick(pairId: string, agentId: UserId, by: UserId, now: string): Promise<void> {
@@ -175,23 +252,11 @@ export class PairStore {
     await this.db.run(`UPDATE users SET rooms_picked = 1 WHERE id = ?`, agentId);
   }
 
-  /** The rooms (open or closed) `agentId` is in that aren't among `keep`. */
-  async roomsOutside(agentId: UserId, keep: readonly string[]): Promise<string[]> {
-    return (
-      await this.db.all<{ room_id: string }>(
-        `SELECT memberships.room_id FROM memberships JOIN rooms ON rooms.id = memberships.room_id AND rooms.kind <> 'direct'
-           WHERE memberships.user_id = ?1 AND memberships.room_id NOT IN (SELECT value FROM json_each(?2))`,
-        agentId,
-        JSON.stringify(keep),
-      )
-    ).map((row) => row.room_id);
-  }
-
   // Membership.
 
   /** Everyone who is a member of `roomId`. */
   async membersOf(roomId: string): Promise<UserId[]> {
-    return idsOf(await this.db.all<{ user_id: UserId }>(`SELECT user_id FROM memberships WHERE room_id = ? ORDER BY user_id`, roomId));
+    return idsOf(await this.db.all<{ user_id: UserId }>(MEMBERS_OF, roomId));
   }
 
   /** Which of `ids` are active people with no owner, who can be the people of a pair. */
@@ -241,12 +306,7 @@ export class PairStore {
 
   /** Forgets the follows of agents that are no longer in the People room `roomId`, or whose owner is not. */
   async dropStrayFollows(roomId: string): Promise<void> {
-    await this.db.run(
-      `DELETE FROM partner_agent_follows WHERE room_id = ?1 AND (
-         NOT EXISTS (SELECT 1 FROM memberships WHERE memberships.room_id = ?1 AND memberships.user_id = partner_agent_follows.agent_id)
-         OR NOT EXISTS (SELECT 1 FROM memberships WHERE memberships.room_id = ?1 AND memberships.user_id = partner_agent_follows.owner_id))`,
-      roomId,
-    );
+    await this.db.run(`DELETE FROM partner_agent_follows WHERE ${STRAY_FOLLOWS}`, roomId);
   }
 
   // The threads agents follow.
