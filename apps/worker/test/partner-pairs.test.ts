@@ -586,6 +586,66 @@ describe("keeping the pair's rooms in step", () => {
     expect(await workspaceStub().outsideAi()).not.toBeUndefined();
     await vi.waitFor(() => expect(asked.toSorted()).toEqual([alpha.peopleRoomId, beta.peopleRoomId].toSorted()));
   });
+
+  /** Runs `test` in the Workspace with its pairs' alarm caught in `wake`, which is put back after. */
+  const withWake = (test: (pairs: any, wake: ReturnType<typeof vi.fn>) => Promise<void>) =>
+    runInDurableObject(workspaceStub(), async (instance: unknown) => {
+      const pairs = (instance as any).pairs;
+      const host = pairs.host;
+      const wake = vi.fn(async (_time: number) => undefined);
+      pairs.host = { ...host, wakeAt: wake };
+      try {
+        await test(pairs, wake);
+      } finally {
+        pairs.host = host;
+      }
+    });
+
+  it("tries a repair again a minute after one pair failed, having still repaired the other", async () => {
+    const { alpha, beta } = w;
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await withWake(async (pairs, wake) => {
+      const asked: string[] = [];
+      const real = pairs.syncNow.bind(pairs);
+      const sync = vi.spyOn(pairs, "syncNow").mockImplementation(async (roomId: unknown) => {
+        asked.push(roomId as string);
+        if (roomId === alpha.peopleRoomId) throw new Error("D1 is slow");
+        await real(roomId);
+      });
+      await pairs.repair(true);
+      expect(asked.toSorted()).toEqual([alpha.peopleRoomId, beta.peopleRoomId].toSorted());
+      expect(pairs.repairedAt).toBe(0);
+      expect(wake).toHaveBeenCalledTimes(1);
+      const [time] = wake.mock.calls[0] as [number];
+      expect(time).toBeGreaterThan(Date.now() + 30_000);
+      expect(time).toBeLessThanOrEqual(Date.now() + 60_000);
+      // An alarm before the minute is up doesn't try it again, and keeps the minute's alarm.
+      sync.mockClear();
+      await pairs.repair();
+      expect(sync).not.toHaveBeenCalled();
+      expect(wake).toHaveBeenLastCalledWith(time);
+      // The minute's alarm does.
+      pairs.retryAt = Date.now() - 1;
+      await pairs.repair();
+      expect(sync).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it("tries a repair again a minute after the pairs couldn't be read", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await withWake(async (pairs, wake) => {
+      const sync = vi.spyOn(pairs, "syncNow");
+      vi.spyOn(pairs.store, "all").mockRejectedValueOnce(new Error("D1 is slow"));
+      await pairs.repair(true);
+      expect(sync).not.toHaveBeenCalled();
+      expect(pairs.repairedAt).toBe(0);
+      expect(wake).toHaveBeenCalledTimes(1);
+      expect((wake.mock.calls[0] as [number])[0]).toBeGreaterThan(Date.now() + 30_000);
+      pairs.retryAt = Date.now() - 1;
+      await pairs.repair();
+      expect(sync).toHaveBeenCalledTimes(2);
+    });
+  });
 });
 
 describe("limits", () => {

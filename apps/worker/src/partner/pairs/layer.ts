@@ -74,6 +74,8 @@ export class PairsLayer {
   private peopleRooms: Set<string> | null = null;
   /** When the pairs' rooms were last all set right, in milliseconds (the alarm and the Workspace's start do it). */
   repairedAt = 0;
+  /** When a repair that failed may be tried again, in milliseconds: a minute after, however often the alarm runs meanwhile. */
+  retryAt = 0;
 
   constructor(private readonly host: PairsHost) {
     this.store = new PairStore(host.db);
@@ -213,16 +215,31 @@ export class PairsLayer {
 
   /**
    * Sets every pair's rooms right, each in a turn of its own (`inTurn`), at most every ten minutes unless `force`: for the
-   * Workspace's start and alarm. Idempotent.
+   * Workspace's start and alarm. Idempotent. When any of it fails, the rest still goes on, and the alarm tries it all
+   * again a minute later, and no sooner.
    */
   async repair(force = false, inTurn: (change: () => Promise<void>) => Promise<void> = (change) => change()): Promise<void> {
     const now = Date.now();
     if (!force && now - this.repairedAt < REPAIR_EVERY_MS) return;
+    // An alarm set for another reason doesn't try a failed repair again before its minute is up.
+    if (!force && now < this.retryAt) return this.host.wakeAt(this.retryAt).catch(() => undefined);
     this.repairedAt = now;
-    const pairs = await this.store.all();
-    for (const pair of pairs) await inTurn(() => this.syncNow(pair.peopleRoomId)).catch((error) => console.error("Could not repair a pair's rooms", error instanceof Error ? error.name : ""));
-    // While there are pairs, the alarm comes back to do this again.
-    if (pairs.length > 0) await this.host.wakeAt(Date.now() + REPAIR_EVERY_MS).catch(() => undefined);
+    let failed = false;
+    const pairs = await this.store.all().catch((error) => (console.error("Could not read the pairs to repair them", error instanceof Error ? error.name : ""), null));
+    for (const pair of pairs ?? []) {
+      await inTurn(() => this.syncNow(pair.peopleRoomId)).catch((error) => {
+        failed = true;
+        console.error("Could not repair a pair's rooms", error instanceof Error ? error.name : "");
+      });
+    }
+    if (pairs === null || failed) {
+      this.repairedAt = 0;
+      this.retryAt = Date.now() + RETRY_AFTER_MS;
+      await this.host.wakeAt(this.retryAt).catch(() => undefined);
+    } else if (pairs.length > 0) {
+      // While there are pairs, the alarm comes back to do this again.
+      await this.host.wakeAt(Date.now() + REPAIR_EVERY_MS).catch(() => undefined);
+    }
   }
 
   /** Whether the room is in a pair, which can't then be deleted or opened to everyone. */
