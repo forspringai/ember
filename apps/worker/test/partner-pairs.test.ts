@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FixedWindowLimit } from "../src/rate-limit";
 import { setEventPolicy } from "../src/partner/events/policy";
 import { PairsLayer } from "../src/partner/pairs/layer";
+import { Workspace } from "../src/workspace";
 import { as } from "./partner-support";
 import { asked, called, eventsAfter, isIn, membersOf, mention, pick, startAt, world, write } from "./partner-pairs-support";
 import { rpc } from "./partner-events-support";
@@ -22,12 +23,24 @@ beforeEach(async () => {
   w = await world();
 });
 
+/** The gates made in this test: whatever it did, failed or timed out, each is opened after it, so nothing waits into the next. */
+const gates: Array<() => void> = [];
+
 afterEach(() => {
+  for (const open of gates.splice(0)) open();
   setEventPolicy();
   vi.restoreAllMocks();
 });
 
 const WEEK = 7 * 24 * 60 * 60 * 1000;
+
+/** A promise the test resolves itself (`open`), for a stand-in to wait on instead of the clock. */
+function gate(): { opened: Promise<void>; open: () => void } {
+  let open!: () => void;
+  const opened = new Promise<void>((resolve) => (open = resolve));
+  gates.push(open);
+  return { opened, open };
+}
 
 describe("a pair of rooms", () => {
   it("is a People room with its Agents tab: the people and their agents are in both, and only they", async () => {
@@ -546,32 +559,41 @@ describe("keeping the pair's rooms in step", () => {
   });
 
   it("answers while its start is still repairing them, however long that takes", async () => {
+    const repairing = gate();
     let done = false;
     const slow = vi.spyOn(PairsLayer.prototype as any, "syncNow").mockImplementation(async () => {
-      await scheduler.wait(3_000);
+      await repairing.opened;
       done = true;
     });
     await evictDurableObject(workspaceStub());
     expect((await api("/.well-known/oauth-authorization-server")).status).toBe(200);
-    expect(done).toBe(false);
     await vi.waitFor(() => expect(slow).toHaveBeenCalled());
+    expect(done).toBe(false);
+    repairing.open();
+    await vi.waitFor(() => expect(done).toBe(true));
   });
 
   it("lets a token be refreshed between two pairs, not after them all", async () => {
+    // The world has two pairs, Alpha and Beta: each is repaired once its gate is opened.
+    const pairs = [gate(), gate()];
     let finished = 0;
     const slow = vi.spyOn(PairsLayer.prototype as any, "syncNow").mockImplementation(async () => {
-      await scheduler.wait(1_000);
+      await pairs[finished]!.opened;
       finished += 1;
     });
+    const queued = vi.spyOn(Workspace.prototype as any, "oneAtATime");
     await evictDurableObject(workspaceStub());
     await workspaceStub().outsideAi();
     await vi.waitFor(() => expect(slow).toHaveBeenCalledTimes(1));
     const body = new URLSearchParams({ grant_type: "refresh_token", refresh_token: "made-up", client_id: "made-up" });
-    const refused = await api("/oauth/token", { method: "POST", body, headers: { "Content-Type": "application/x-www-form-urlencoded" } });
-    expect(refused.status).toBe(400);
-    // The world has two pairs, Alpha and Beta.
+    const refreshing = api("/oauth/token", { method: "POST", body, headers: { "Content-Type": "application/x-www-form-urlencoded" } });
+    // Once the refresh waits its turn behind the first pair's, the first pair is let finish.
+    await vi.waitFor(() => expect(queued).toHaveBeenCalledTimes(2));
+    pairs[0]!.open();
+    expect((await refreshing).status).toBe(400);
     expect(finished).toBe(1);
-    await vi.waitFor(() => expect(finished).toBe(2), 5_000);
+    pairs[1]!.open();
+    await vi.waitFor(() => expect(finished).toBe(2));
   });
 
   it("goes on to the next pair when one can't be repaired", async () => {
