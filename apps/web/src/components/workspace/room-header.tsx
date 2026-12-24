@@ -11,6 +11,7 @@ import { hasHangs } from "@/lib/hang-people";
 import type { RoomAnswer } from "@/lib/room-list";
 import type { ConnectionStatus } from "@/lib/room-state";
 import { cn } from "@/lib/utils";
+import { AgentsAmong } from "@/partner/agent-of";
 import { AgentBadge, useIsWithAgent } from "./agent-badge";
 import { FavoriteButton } from "./favorite-button";
 import { HangButton, useJoinsNoHang } from "./hang-button";
@@ -94,6 +95,7 @@ export function RoomHeader({ room, name, meId, present, status, offline, favorit
           who's here. */}
       <div className="ml-auto flex shrink-0 items-center gap-1.5 upto-500px:sr-only" title={present.map(nameOf).join(", ")}>
         <span className="sr-only">{present.length} here now</span>
+        <AgentsAmong users={present} />
         <div className="flex -space-x-1.5" aria-hidden="true">
           {present.slice(0, MAX_FACES).map((user) => (
             <UserAvatar key={user.id} user={user} className="size-7 ring-2 ring-background" />

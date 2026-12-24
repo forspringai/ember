@@ -16,7 +16,7 @@ import { apart, inDirectOrder, inSections, inSidebarOrder, isQuietWelcome, marke
 import { cn } from "@/lib/utils";
 import { useWithoutAgentsTabs } from "@/partner/pairs";
 import { AgentBadge, useIsWithAgent } from "./agent-badge";
-import { AgentOfLine } from "@/partner/agent-of";
+import { AgentOfLine, AgentsAmong, useOwnerOf } from "@/partner/agent-of";
 import { NavigationIcon } from "./navigation-icon";
 import { opensNewDirect } from "./new-direct-dialog";
 import { PausedMark } from "./paused-mark";
@@ -464,7 +464,7 @@ function HangMark({ hang, meId, wordsId, className }: HangMarkProps) {
         <span className="tabular-nums">{hang.userIds.length}</span>
       </span>
       <span id={wordsId} hidden>
-        {who}
+        {who} <AgentsAmong users={faces} />
       </span>
     </>
   );
@@ -501,7 +501,9 @@ function DirectRow({ room, meId, current, unreadId, mutedId, hang, onClick }: Di
   const members = membersShown(room, meId);
   // An AI agent has no presence, though @ember's isn't listed as a bot until the directory has loaded.
   const alone = members.length === 1 && !isWithAgent(room) ? members[0]! : undefined;
-  const presence = alone ? presenceOf(alone) : null;
+  // Nor has an account that belongs to a person (partner layer), which would show as away for good.
+  const owned = useOwnerOf(members[0] ?? { id: "" }) !== undefined;
+  const presence = alone && !owned ? presenceOf(alone) : null;
   const paused = usePausedUntil(alone?.id) !== null;
   const presenceWords = presenceWordsOf(presence, paused);
   const count = unreadId ? room.unreadCount : undefined;
@@ -523,13 +525,13 @@ function DirectRow({ room, meId, current, unreadId, mutedId, hang, onClick }: Di
           // each round at its full size, as columns sized to them keep it.
           <span aria-hidden="true" className={cn("grid size-5 shrink-0 grid-cols-[repeat(2,min-content)] grid-rows-[min-content] place-content-center gap-px touch:size-6", mutedId && MUTED_FACES)}>
             {members.slice(0, MAX_FACES).map((member) => (
-              <UserAvatar key={member.id} user={member} className="size-3 max-w-none touch:size-3.5" />
+              <UserAvatar key={member.id} user={member} said className="size-3 max-w-none touch:size-3.5" />
             ))}
           </span>
         ) : (
           members.map((member) => (
             <span key={member.id} className={cn("relative flex shrink-0", mutedId && MUTED_FACES)}>
-              <UserAvatar user={member} className="size-5 touch:size-6" />
+              <UserAvatar user={member} said className="size-5 touch:size-6" />
               {paused ? (
                 <PausedMark
                   presence={presence}

@@ -34,10 +34,11 @@ export function AgentOfTag({ user, owner: given, className }: { user: Pick<User,
     <span
       role="img"
       aria-label={words}
-      className={cn("ms-1 inline-flex max-w-full items-center gap-1 rounded-full bg-foreground/8 px-1.5 align-[1px] text-[11px] leading-4 font-medium whitespace-nowrap text-message-muted", className)}
+      className={cn("ms-1 inline-flex max-w-full items-center gap-1 -my-px rounded-full bg-foreground/8 px-1.5 py-0.5 align-[1px] text-[11px] leading-4 font-medium whitespace-nowrap text-message-muted", className)}
     >
       <SpringHead shape="tight" className="h-4 w-5 shrink-0" />
-      <span aria-hidden="true" className="truncate">
+      {/* Its baseline is the pill's, which would otherwise stand on the head's lower edge. */}
+      <span aria-hidden="true" className="self-baseline truncate">
         {words}
       </span>
     </span>
@@ -46,29 +47,44 @@ export function AgentOfTag({ user, owner: given, className }: { user: Pick<User,
 
 /**
  * The chip on an agent's avatar's corner: the Spring head on the primary color, ringed in the background's so
- * it reads on any picture and in both themes. The avatar must be `relative`. It's 45% of the avatar's size,
- * never under 10px, and left off an avatar in a line of text (a mention's), where the "agent
- * of" words beside it say it. It's named only where `labelled`.
+ * it reads on any picture and in both themes. The avatar must be `relative`. It's 45% of
+ * the avatar's size, and hidden on an avatar under 44px, where its head would be under the 16px the mark needs:
+ * there the head beside the "agent of" words says it, or the avatar's tooltip. It's left off an avatar in a line of text (a mention's) too.
+ * It's named only where `labelled`. A layer over the avatar measures it, as an avatar that was a container
+ * itself would lose its baseline, and stand higher in a line of text.
  */
 export function AgentCorner({ owner, labelled = false }: { owner: Owner; labelled?: boolean }) {
   return (
-    <span
-      {...(labelled ? { role: "img", "aria-label": agentOf(owner.name) } : { "aria-hidden": true })}
-      data-agent-corner=""
-      className="pointer-events-none absolute -end-[14%] -bottom-[14%] z-[1] grid size-[max(10px,45%)] place-items-center rounded-full bg-primary text-primary-foreground ring-2 ring-background"
-    >
-      <SpringHead shape="square" className="size-[80%]" />
+    <span className="@container pointer-events-none absolute inset-0 z-[1]">
+      <span
+        {...(labelled ? { role: "img", "aria-label": agentOf(owner.name) } : { "aria-hidden": true })}
+        data-agent-corner=""
+        className="absolute -end-[14%] -bottom-[14%] hidden size-[45%] place-items-center rounded-full bg-primary text-primary-foreground ring-2 ring-background @min-[44px]:grid"
+      >
+        <SpringHead shape="square" className="size-[80%]" />
+      </span>
     </span>
   );
 }
 
-/** "agent of <owner>" on a line of its own, small, under an agent's name, wrapping rather than cut; nothing for a person. */
+/** The Spring head and "agent of <owner>" on a line of its own, small, under an agent's name, wrapping rather than cut; nothing for a person. */
 export function AgentOfLine({ user }: { user: Pick<User, "id"> }) {
   const owner = useOwnerOf(user);
   if (!owner) return null;
   return (
-    <span data-agent-of-line="" className="block text-[11px] leading-4 font-normal text-message-muted">
-      {agentOf(owner.name)}
+    <span data-agent-of-line="" className="flex items-start gap-1 pb-0.5 text-[11px] leading-4 font-normal text-message-muted">
+      <SpringHead shape="tight" className="h-4 w-5 shrink-0" />
+      <span className="min-w-0">{agentOf(owner.name)}</span>
     </span>
   );
+}
+
+/** Which of `users` are agents and whose, as screen readers hear it beside a row of faces, which is hidden from them; nothing where none is. */
+export function AgentsAmong({ users }: { users: readonly Pick<User, "id">[] }) {
+  const people = useContext(PeopleContext);
+  const words = users.flatMap(({ id }) => {
+    const listed = people.get(id);
+    return listed?.owner ? `${listed.name}: ${agentOf(listed.owner.name)}` : [];
+  });
+  return words.length > 0 ? <span className="sr-only">{words.join(", ")}</span> : null;
 }

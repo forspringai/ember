@@ -298,7 +298,7 @@ function PersonCard({ user, me, rooms, onMessage, onHang, onLeaveHang }: CardPro
       <div className="flex gap-3 p-4">
         {/* The name links to the same page, so screen readers and Tab pass this one by. */}
         <PageLink href={page} tabIndex={-1} aria-hidden="true" className="shrink-0 self-start rounded-[12px] bg-background hover:not-active:brightness-70">
-          <UserAvatar user={person} square className={cn("size-[72px] rounded-[12px]", listed && listed.status !== "active" && "opacity-50")} />
+          <UserAvatar user={person} said square className={cn("size-[72px] rounded-[12px]", listed && listed.status !== "active" && "opacity-50")} />
         </PageLink>
         <div className="min-w-0 flex-1 wrap-anywhere">
           {/* The name sits in a line of text, so a finger has the words around it to aim by, as in a message. */}

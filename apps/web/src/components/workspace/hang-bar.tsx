@@ -7,6 +7,7 @@ import { useIsSpeaking } from "@/hooks/use-hang";
 import { inTheHang, sharingScreens } from "@/lib/hang-people";
 import { openHang, type JoinedHang } from "@/lib/hang-store";
 import { cn } from "@/lib/utils";
+import { AgentsAmong } from "@/partner/agent-of";
 import { CameraTool, isUnstable, LeaveButton, MicrophoneTool, RaiseHandTool, ScreenTool, TOOL, TOOL_OFF, UNSTABLE, UnstableMark, useHangName, waitingToJoin } from "./hang-tools";
 import { UserAvatar } from "./user-avatar";
 
@@ -81,6 +82,7 @@ export function HangBar({ hang, room, meId }: Props) {
           <Face key={person.user.id} person={person} />
         ))}
       </span>
+      <AgentsAmong users={hang.people.slice(0, MAX_FACES).map(({ user }) => user)} />
       <div className="ml-auto flex shrink-0 items-center gap-1.5">
         <MicrophoneTool hang={hang} />
         <CameraTool hang={hang} className="max-md:hidden" />

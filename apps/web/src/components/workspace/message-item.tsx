@@ -14,7 +14,7 @@ import { cardsQuote, dateTimeLabel, lastReplyLabel, timeLabel } from "@/lib/mess
 import { isPending, type PendingMessage } from "@/lib/room-state";
 import { cn } from "@/lib/utils";
 import { AgentBadge, isAgent } from "./agent-badge";
-import { AgentOfTag } from "@/partner/agent-of";
+import { AgentOfTag, AgentsAmong } from "@/partner/agent-of";
 import { Attachment } from "./attachment";
 import { BotCards } from "./bot-card";
 import { HangShown, HangSummary, HangTile, HangTitle, isLive } from "./hang-message";
@@ -130,6 +130,7 @@ function ThreadSummary({ message }: { message: Message }) {
           <UserAvatar key={person.id} user={person} square className="block size-6 rounded-[4px]" />
         ))}
       </span>
+      <AgentsAmong users={people} />
       <strong className="flex-none font-bold text-link">{repliesLabel(count)}</strong>
       <span className="min-w-0 truncate group-hover/summary:hidden group-focus-visible/summary:hidden">
         Last reply <span className="@max-[400px]:hidden">{latest.long}</span>

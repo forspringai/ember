@@ -7,6 +7,7 @@ import { PeopleContext } from "@/hooks/use-directory";
 import { useHang } from "@/hooks/use-hang";
 import { hangLasted, inItsHang, wereInTheHang } from "@/lib/hang-people";
 import { cn } from "@/lib/utils";
+import { AgentsAmong } from "@/partner/agent-of";
 import { HangsContext } from "./hang-button";
 import { UserAvatar } from "./user-avatar";
 
@@ -77,11 +78,14 @@ const WORDS = "text-[15px] leading-[22px] wrap-anywhere text-message-ink";
 /** The first faces of the people in a hang, overlapping, each ringed in the page's color, which parts it from the face it overlaps. */
 export function Faces({ people }: { people: User[] }) {
   return (
-    <span aria-hidden className="flex shrink-0 -space-x-1.5">
-      {people.slice(0, MAX_FACES).map((person) => (
-        <UserAvatar key={person.id} user={person} className="size-6 ring-2 ring-background" />
-      ))}
-    </span>
+    <>
+      <span aria-hidden className="flex shrink-0 -space-x-1.5">
+        {people.slice(0, MAX_FACES).map((person) => (
+          <UserAvatar key={person.id} user={person} className="size-6 ring-2 ring-background" />
+        ))}
+      </span>
+      <AgentsAmong users={people.slice(0, MAX_FACES)} />
+    </>
   );
 }
 
