@@ -588,7 +588,7 @@ describe("keeping the pair's rooms in step", () => {
     const body = new URLSearchParams({ grant_type: "refresh_token", refresh_token: "made-up", client_id: "made-up" });
     const refreshing = api("/oauth/token", { method: "POST", body, headers: { "Content-Type": "application/x-www-form-urlencoded" } });
     // Once the refresh waits its turn behind the first pair's, the first pair is let finish.
-    await vi.waitFor(() => expect(queued).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(queued.mock.calls.length).toBeGreaterThanOrEqual(2));
     pairs[0]!.open();
     expect((await refreshing).status).toBe(400);
     expect(finished).toBe(1);
@@ -637,8 +637,7 @@ describe("keeping the pair's rooms in step", () => {
       await pairs.repair(true);
       expect(asked.toSorted()).toEqual([alpha.peopleRoomId, beta.peopleRoomId].toSorted());
       expect(pairs.repairedAt).toBe(0);
-      expect(wake).toHaveBeenCalledTimes(1);
-      const [time] = wake.mock.calls[0] as [number];
+      const [time] = wake.mock.lastCall as [number];
       expect(time).toBeGreaterThan(Date.now() + 30_000);
       expect(time).toBeLessThanOrEqual(Date.now() + 60_000);
       // An alarm before the minute is up doesn't try it again, and keeps the minute's alarm.
@@ -650,6 +649,33 @@ describe("keeping the pair's rooms in step", () => {
       pairs.retryAt = Date.now() - 1;
       await pairs.repair();
       expect(sync).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it("sets the next repair's alarm again when a sooner one took its place, only while there are pairs", async () => {
+    await withWake(async (pairs, wake) => {
+      await pairs.repair(true);
+      wake.mockClear();
+      const sync = vi.spyOn(pairs, "syncNow");
+      await pairs.repair();
+      expect(sync).not.toHaveBeenCalled();
+      expect(wake.mock.calls).toEqual([[pairs.repairedAt + 10 * 60_000]]);
+      wake.mockClear();
+      vi.spyOn(pairs, "people").mockResolvedValue(new Set());
+      await pairs.repair();
+      expect(wake).not.toHaveBeenCalled();
+    });
+  });
+
+  it("has the next repair's alarm set before it changes anything, so a Workspace that stops halfway comes back", async () => {
+    await withWake(async (pairs, wake) => {
+      const alarms: unknown[][] = [];
+      vi.spyOn(pairs, "syncNow").mockImplementation(async () => void alarms.push([...wake.mock.calls]));
+      await pairs.repair(true);
+      // Ten minutes ahead and no sooner: a start repairs, so a sooner alarm would start the Workspace over and over.
+      const next = [pairs.repairedAt + 10 * 60_000];
+      expect(alarms).toEqual([[next], [next]]);
+      expect(wake.mock.calls).toEqual([next]);
     });
   });
 

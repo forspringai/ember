@@ -249,12 +249,18 @@ export class PairsLayer {
    */
   async repair(force = false, inTurn: (change: () => Promise<void>) => Promise<void> = (change) => change()): Promise<void> {
     const now = Date.now();
-    if (!force && now - this.repairedAt < REPAIR_EVERY_MS) return;
+    if (!force && now - this.repairedAt < REPAIR_EVERY_MS) {
+      // There's one alarm: one set for something sooner took the place of the next repair's, which is set again.
+      if ((await this.people()).size > 0) await this.host.wakeAt(this.repairedAt + REPAIR_EVERY_MS).catch(() => undefined);
+      return;
+    }
     // An alarm set for another reason doesn't try a failed repair again before its minute is up.
     if (!force && now < this.retryAt) return this.host.wakeAt(this.retryAt).catch(() => undefined);
     this.repairedAt = now;
     let failed = false;
     const pairs = await this.store.all().catch((error) => (console.error("Could not read the pairs to repair them", error instanceof Error ? error.name : ""), null));
+    // While there are pairs, the alarm comes back to do this again: set first, so that it does when the Workspace stops halfway too.
+    if (pairs !== null && pairs.length > 0) await this.host.wakeAt(now + REPAIR_EVERY_MS).catch(() => undefined);
     for (const pair of pairs ?? []) {
       await inTurn(() => this.syncNow(pair.peopleRoomId, pair)).catch((error) => {
         failed = true;
@@ -265,9 +271,6 @@ export class PairsLayer {
       this.repairedAt = 0;
       this.retryAt = Date.now() + RETRY_AFTER_MS;
       await this.host.wakeAt(this.retryAt).catch(() => undefined);
-    } else if (pairs.length > 0) {
-      // While there are pairs, the alarm comes back to do this again.
-      await this.host.wakeAt(Date.now() + REPAIR_EVERY_MS).catch(() => undefined);
     }
   }
 
