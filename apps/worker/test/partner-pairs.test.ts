@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FixedWindowLimit } from "../src/rate-limit";
 import { setEventPolicy } from "../src/partner/events/policy";
 import { PairsLayer } from "../src/partner/pairs/layer";
+import { Workspace } from "../src/workspace";
 import { as } from "./partner-support";
 import { asked, called, eventsAfter, isIn, membersOf, mention, pick, startAt, world, write } from "./partner-pairs-support";
 import { rpc } from "./partner-events-support";
@@ -22,12 +23,24 @@ beforeEach(async () => {
   w = await world();
 });
 
+/** The gates made in this test: whatever it did, failed or timed out, each is opened after it, so nothing waits into the next. */
+const gates: Array<() => void> = [];
+
 afterEach(() => {
+  for (const open of gates.splice(0)) open();
   setEventPolicy();
   vi.restoreAllMocks();
 });
 
 const WEEK = 7 * 24 * 60 * 60 * 1000;
+
+/** A promise the test resolves itself (`open`), for a stand-in to wait on instead of the clock. */
+function gate(): { opened: Promise<void>; open: () => void } {
+  let open!: () => void;
+  const opened = new Promise<void>((resolve) => (open = resolve));
+  gates.push(open);
+  return { opened, open };
+}
 
 describe("a pair of rooms", () => {
   it("is a People room with its Agents tab: the people and their agents are in both, and only they", async () => {
@@ -546,32 +559,41 @@ describe("keeping the pair's rooms in step", () => {
   });
 
   it("answers while its start is still repairing them, however long that takes", async () => {
+    const repairing = gate();
     let done = false;
     const slow = vi.spyOn(PairsLayer.prototype as any, "syncNow").mockImplementation(async () => {
-      await scheduler.wait(3_000);
+      await repairing.opened;
       done = true;
     });
     await evictDurableObject(workspaceStub());
     expect((await api("/.well-known/oauth-authorization-server")).status).toBe(200);
-    expect(done).toBe(false);
     await vi.waitFor(() => expect(slow).toHaveBeenCalled());
+    expect(done).toBe(false);
+    repairing.open();
+    await vi.waitFor(() => expect(done).toBe(true));
   });
 
   it("lets a token be refreshed between two pairs, not after them all", async () => {
+    // The world has two pairs, Alpha and Beta: each is repaired once its gate is opened.
+    const pairs = [gate(), gate()];
     let finished = 0;
     const slow = vi.spyOn(PairsLayer.prototype as any, "syncNow").mockImplementation(async () => {
-      await scheduler.wait(1_000);
+      await pairs[finished]!.opened;
       finished += 1;
     });
+    const queued = vi.spyOn(Workspace.prototype as any, "oneAtATime");
     await evictDurableObject(workspaceStub());
     await workspaceStub().outsideAi();
     await vi.waitFor(() => expect(slow).toHaveBeenCalledTimes(1));
     const body = new URLSearchParams({ grant_type: "refresh_token", refresh_token: "made-up", client_id: "made-up" });
-    const refused = await api("/oauth/token", { method: "POST", body, headers: { "Content-Type": "application/x-www-form-urlencoded" } });
-    expect(refused.status).toBe(400);
-    // The world has two pairs, Alpha and Beta.
+    const refreshing = api("/oauth/token", { method: "POST", body, headers: { "Content-Type": "application/x-www-form-urlencoded" } });
+    // Once the refresh waits its turn behind the first pair's, the first pair is let finish.
+    await vi.waitFor(() => expect(queued.mock.calls.length).toBeGreaterThanOrEqual(2));
+    pairs[0]!.open();
+    expect((await refreshing).status).toBe(400);
     expect(finished).toBe(1);
-    await vi.waitFor(() => expect(finished).toBe(2), 5_000);
+    pairs[1]!.open();
+    await vi.waitFor(() => expect(finished).toBe(2));
   });
 
   it("goes on to the next pair when one can't be repaired", async () => {
@@ -585,6 +607,92 @@ describe("keeping the pair's rooms in step", () => {
     await evictDurableObject(workspaceStub());
     expect(await workspaceStub().outsideAi()).not.toBeUndefined();
     await vi.waitFor(() => expect(asked.toSorted()).toEqual([alpha.peopleRoomId, beta.peopleRoomId].toSorted()));
+  });
+
+  /** Runs `test` in the Workspace with its pairs' alarm caught in `wake`, which is put back after. */
+  const withWake = (test: (pairs: any, wake: ReturnType<typeof vi.fn>) => Promise<void>) =>
+    runInDurableObject(workspaceStub(), async (instance: unknown) => {
+      const pairs = (instance as any).pairs;
+      const host = pairs.host;
+      const wake = vi.fn(async (_time: number) => undefined);
+      pairs.host = { ...host, wakeAt: wake };
+      try {
+        await test(pairs, wake);
+      } finally {
+        pairs.host = host;
+      }
+    });
+
+  it("tries a repair again a minute after one pair failed, having still repaired the other", async () => {
+    const { alpha, beta } = w;
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await withWake(async (pairs, wake) => {
+      const asked: string[] = [];
+      const real = pairs.syncNow.bind(pairs);
+      const sync = vi.spyOn(pairs, "syncNow").mockImplementation(async (roomId: unknown) => {
+        asked.push(roomId as string);
+        if (roomId === alpha.peopleRoomId) throw new Error("D1 is slow");
+        await real(roomId);
+      });
+      await pairs.repair(true);
+      expect(asked.toSorted()).toEqual([alpha.peopleRoomId, beta.peopleRoomId].toSorted());
+      expect(pairs.repairedAt).toBe(0);
+      const [time] = wake.mock.lastCall as [number];
+      expect(time).toBeGreaterThan(Date.now() + 30_000);
+      expect(time).toBeLessThanOrEqual(Date.now() + 60_000);
+      // An alarm before the minute is up doesn't try it again, and keeps the minute's alarm.
+      sync.mockClear();
+      await pairs.repair();
+      expect(sync).not.toHaveBeenCalled();
+      expect(wake).toHaveBeenLastCalledWith(time);
+      // The minute's alarm does.
+      pairs.retryAt = Date.now() - 1;
+      await pairs.repair();
+      expect(sync).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it("sets the next repair's alarm again when a sooner one took its place, only while there are pairs", async () => {
+    await withWake(async (pairs, wake) => {
+      await pairs.repair(true);
+      wake.mockClear();
+      const sync = vi.spyOn(pairs, "syncNow");
+      await pairs.repair();
+      expect(sync).not.toHaveBeenCalled();
+      expect(wake.mock.calls).toEqual([[pairs.repairedAt + 10 * 60_000]]);
+      wake.mockClear();
+      vi.spyOn(pairs, "people").mockResolvedValue(new Set());
+      await pairs.repair();
+      expect(wake).not.toHaveBeenCalled();
+    });
+  });
+
+  it("has the next repair's alarm set before it changes anything, so a Workspace that stops halfway comes back", async () => {
+    await withWake(async (pairs, wake) => {
+      const alarms: unknown[][] = [];
+      vi.spyOn(pairs, "syncNow").mockImplementation(async () => void alarms.push([...wake.mock.calls]));
+      await pairs.repair(true);
+      // Ten minutes ahead and no sooner: a start repairs, so a sooner alarm would start the Workspace over and over.
+      const next = [pairs.repairedAt + 10 * 60_000];
+      expect(alarms).toEqual([[next], [next]]);
+      expect(wake.mock.calls).toEqual([next]);
+    });
+  });
+
+  it("tries a repair again a minute after the pairs couldn't be read", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await withWake(async (pairs, wake) => {
+      const sync = vi.spyOn(pairs, "syncNow");
+      vi.spyOn(pairs.store, "all").mockRejectedValueOnce(new Error("D1 is slow"));
+      await pairs.repair(true);
+      expect(sync).not.toHaveBeenCalled();
+      expect(pairs.repairedAt).toBe(0);
+      expect(wake).toHaveBeenCalledTimes(1);
+      expect((wake.mock.calls[0] as [number])[0]).toBeGreaterThan(Date.now() + 30_000);
+      pairs.retryAt = Date.now() - 1;
+      await pairs.repair();
+      expect(sync).toHaveBeenCalledTimes(2);
+    });
   });
 });
 
@@ -675,6 +783,36 @@ describe("keeping a picked agent to its pairs", () => {
     expect(await isIn(beaAgent.agent.user.id, id)).toBe(false);
   });
 
+  it("takes two picked agents of a pair out of the group DM they share in one sync, and leaves the rest of it there", async () => {
+    const { bea, beaAgent, patAgent, alpha } = w;
+    // Put there behind the layer's back: a group DM of Bea and both agents, which neither agent may be in.
+    const dm = `dm-${crypto.randomUUID()}`;
+    await workspaceSql("INSERT INTO rooms (id, kind, name, created_at, updated_at) VALUES (?, 'direct', NULL, 'now', 'now')", dm);
+    for (const id of [bea.user.id, beaAgent.agent.user.id, patAgent.agent.user.id]) await workspaceSql("INSERT INTO memberships (room_id, user_id, created_at, updated_at) VALUES (?, ?, 'now', 'now')", dm, id);
+    const roomsOf = async (userId: string) => ((await workspaceSql("SELECT room_id FROM memberships WHERE user_id = ? ORDER BY room_id", userId)) as Array<{ room_id: string }>).map(({ room_id }) => room_id);
+    const before = { bea: await roomsOf(bea.user.id), beaAgent: await roomsOf(beaAgent.agent.user.id), patAgent: await roomsOf(patAgent.agent.user.id) };
+    await runInDurableObject(workspaceStub(), async (instance: unknown) => {
+      await (instance as any).pairs.sync(alpha.peopleRoomId);
+    });
+    expect(await membersOf(dm)).toEqual(["Bea Member"]);
+    expect(await roomsOf(bea.user.id)).toEqual(before.bea);
+    expect(await roomsOf(beaAgent.agent.user.id)).toEqual(before.beaAgent.filter((id) => id !== dm));
+    expect(await roomsOf(patAgent.agent.user.id)).toEqual(before.patAgent.filter((id) => id !== dm));
+  });
+
+  it("leaves a picked agent in a group DM that becomes its 1:1 with its owner once another agent has left it", async () => {
+    const { pat, beaAgent, patAgent, alpha } = w;
+    // The agents are kept to their pairs in the order of their ids: Bea's first, so Pat's is looked at after.
+    expect(beaAgent.agent.user.id < patAgent.agent.user.id).toBe(true);
+    const dm = `dm-${crypto.randomUUID()}`;
+    await workspaceSql("INSERT INTO rooms (id, kind, name, created_at, updated_at) VALUES (?, 'direct', NULL, 'now', 'now')", dm);
+    for (const id of [beaAgent.agent.user.id, patAgent.agent.user.id, pat.user.id]) await workspaceSql("INSERT INTO memberships (room_id, user_id, created_at, updated_at) VALUES (?, ?, 'now', 'now')", dm, id);
+    await runInDurableObject(workspaceStub(), async (instance: unknown) => {
+      await (instance as any).pairs.sync(alpha.peopleRoomId);
+    });
+    expect(await membersOf(dm)).toEqual(["Pat Agent", "Pat Partner"]);
+  });
+
   it("keeps a picked agent's picked rooms when its owner stops being a partner", async () => {
     const { ada, pat, patAgent } = w;
     expect((await asked(ada, "PUT", `/api/partner/people/${pat.user.id}`, { partner: false })).status).toBe(200);
@@ -690,6 +828,43 @@ describe("keeping a picked agent to its pairs", () => {
       expect(wake).toHaveBeenCalledTimes(1);
       expect((wake.mock.calls[0] as unknown as [number])[0]).toBeGreaterThan(Date.now() + 5 * 60_000);
     });
+  });
+});
+
+describe("what a repair costs", () => {
+  /** How many times the Workspace asks its database while `repair` sets the pairs right. */
+  const roundTripsOfRepair = () =>
+    runInDurableObject(workspaceStub(), async (instance: unknown) => {
+      const db = (instance as any).db;
+      let asked = 0;
+      for (const method of ["all", "run", "batch"] as const) {
+        const real = db[method].bind(db);
+        vi.spyOn(db, method).mockImplementation((...args: any[]) => ((asked += 1), real(...args)));
+      }
+      await (instance as any).pairs.repair(true);
+      return asked;
+    });
+
+  it("asks the database seven times at most for two pairs that are already right", async () => {
+    // The pairs, then for each pair what it reads, what its agents read, and the wall (`partner/wall.ts`): four
+    // agents, Alpha's three alike, are compared once a pair.
+    expect(await roundTripsOfRepair()).toBeLessThanOrEqual(7);
+    expect(await workspaceSql("SELECT count(*) AS n FROM memberships WHERE room_id IN (?, ?)", w.alpha.peopleRoomId, w.alpha.agentsRoomId)).toEqual([{ n: 12 }]);
+  });
+
+  it("still writes what isn't right: a picked agent let into open rooms, and a follow kept for someone not in the room", async () => {
+    const { pat, quinn, patAgent, alpha } = w;
+    await workspaceSql("UPDATE users SET rooms_picked = 0 WHERE id = ?", patAgent.agent.user.id);
+    await workspaceSql(
+      "INSERT INTO partner_agent_follows (agent_id, room_id, thread_id, owner_id, following, everyone, started_at, last_activity_at) VALUES (?, ?, 'a-thread', ?, 1, 0, 'now', 'now')",
+      patAgent.agent.user.id,
+      alpha.peopleRoomId,
+      quinn.user.id,
+    );
+    await roundTripsOfRepair();
+    expect(await workspaceSql("SELECT rooms_picked FROM users WHERE id = ?", patAgent.agent.user.id)).toEqual([{ rooms_picked: 1 }]);
+    expect(await workspaceSql("SELECT count(*) AS n FROM partner_agent_follows")).toEqual([{ n: 0 }]);
+    expect(await isIn(pat.user.id, alpha.agentsRoomId)).toBe(true);
   });
 });
 

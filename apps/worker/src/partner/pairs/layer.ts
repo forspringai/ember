@@ -5,7 +5,7 @@ import { sortableId } from "../../ids";
 import type { RoomEvent } from "../../room-log";
 import type { Wall } from "../wall";
 import { stopsFollowing } from "./policy";
-import { PairStore } from "./store";
+import { PairStore, type AgentState, type PairedRoom } from "./store";
 
 // Paired rooms (docs/forspring-layer.md): a joint People room and a companion Agents room, linked 1:1,
 // whose membership follows the People room's, the agents an owner or administrator picked for each, and the
@@ -74,6 +74,8 @@ export class PairsLayer {
   private peopleRooms: Set<string> | null = null;
   /** When the pairs' rooms were last all set right, in milliseconds (the alarm and the Workspace's start do it). */
   repairedAt = 0;
+  /** When a repair that failed may be tried again, in milliseconds: a minute after, however often the alarm runs meanwhile. */
+  retryAt = 0;
 
   constructor(private readonly host: PairsHost) {
     this.store = new PairStore(host.db);
@@ -109,12 +111,14 @@ export class PairsLayer {
    * Whether an agent could be in the pairs whose People rooms are `rooms`: no two partners who share no room
    * are in them together, and when it is in more than one pair, either none has a partner or every one has
    * exactly the same partners (a partner's pair and an internal-only one on one agent would mix them).
+   * `known` has the people of some of the rooms already; the others' are read.
    */
-  private async roomsCompatible(rooms: ReadonlySet<string>): Promise<boolean> {
+  private async roomsCompatible(rooms: ReadonlySet<string>, known: ReadonlyMap<string, UserId[]> = new Map()): Promise<boolean> {
+    const read = await this.store.peopleInRooms([...rooms].filter((room) => !known.has(room)));
     const everyone = new Set<UserId>();
     const partnerSets = new Set<string>();
     for (const room of rooms) {
-      const people = await this.store.peopleIn(room, false);
+      const people = known.get(room) ?? read.get(room)!;
       for (const id of people) everyone.add(id);
       partnerSets.add(JSON.stringify(people.filter((id) => this.host.wall.isPartner(id)).toSorted()));
     }
@@ -129,27 +133,42 @@ export class PairsLayer {
     return this.roomsCompatible(rooms);
   }
 
-  /** The agents picked for the pair that may be in it now: owned by someone in its People room, and compatible with the rest of their pairs. */
-  private async wantedAgents(pairId: string, people: readonly UserId[]): Promise<UserId[]> {
+  /**
+   * The agents of `picked` (picked for the pair whose People room's people are `humans`, and owned by one of them)
+   * that may be in it now: compatible with the rest of their pairs. Agents in the same pairs are compared once.
+   */
+  private async wantedAgents(peopleRoomId: string, humans: UserId[], picked: ReadonlyMap<UserId, AgentState>): Promise<UserId[]> {
+    const roomsOf = (state: AgentState) => new Set(state.pairs.map((pair) => pair.peopleRoomId));
+    const others = new Set([...picked.values()].flatMap((state) => [...roomsOf(state)]).filter((room) => room !== peopleRoomId));
+    const known = new Map([[peopleRoomId, humans], ...(await this.store.peopleInRooms([...others]))]);
+    const compared = new Map<string, boolean>();
     const agents: UserId[] = [];
-    for (const agentId of await this.store.pickedAgents(pairId, people)) if (await this.compatible(agentId, null)) agents.push(agentId);
+    for (const [agentId, state] of picked) {
+      const rooms = roomsOf(state);
+      const key = [...rooms].toSorted().join(" ");
+      if (!compared.has(key)) compared.set(key, await this.roomsCompatible(rooms, known));
+      if (compared.get(key)) agents.push(agentId);
+    }
     return agents;
   }
 
   /**
    * Keeps `agentId`, which is in a pair, to the rooms of the pairs it is picked for: it is given no open
-   * room from now on (`rooms_picked`, as a partner is), and leaves the rooms it was in beside them.
+   * room from now on (`rooms_picked`, as a partner is), and leaves the rooms it was in beside them. `known` is
+   * what it reads, when read already; answers whether it left a DM.
    */
-  private async confine(agentId: UserId): Promise<void> {
-    await this.store.keepToPickedRooms(agentId);
-    const keep = (await this.store.pairsPickedFor(agentId)).flatMap((pair) => [pair.peopleRoomId, pair.agentsRoomId]);
-    for (const roomId of await this.store.roomsOutside(agentId, keep)) {
+  private async confine(agentId: UserId, known?: AgentState): Promise<boolean> {
+    const state = known ?? (await this.store.agentStates([agentId])).get(agentId)!;
+    if (!state.roomsPicked) await this.store.keepToPickedRooms(agentId);
+    const keep = new Set(state.pairs.flatMap((pair) => [pair.peopleRoomId, pair.agentsRoomId]));
+    for (const roomId of state.rooms.filter((id) => !keep.has(id))) {
       const room = await this.store.roomOf(roomId);
       if (room) await this.host.changeMembers(room, { addedIds: [], removedIds: [agentId] });
     }
     // Its DMs are only the one with its owner: no group, no one else's.
-    const owner = await this.store.ownerOf(agentId);
-    if (owner !== null) for (const roomId of await this.store.strayDirects(agentId, owner)) await this.host.leaveDirect(roomId, agentId);
+    if (state.ownerId === null) return false;
+    for (const roomId of state.strayDirects) await this.host.leaveDirect(roomId, agentId);
+    return state.strayDirects.length > 0;
   }
 
   /**
@@ -185,44 +204,74 @@ export class PairsLayer {
     }
   }
 
-  private async syncNow(roomId: string): Promise<void> {
-    const where = await this.store.byRoom(roomId);
+  /**
+   * As `sync`, but a failure fails it. `pair` is the pair `roomId` is in, when known. What it reads it reads up
+   * front, in two round trips, and it writes only what changes: with nothing to change it changes nothing.
+   */
+  private async syncNow(roomId: string, pair?: PairedRoom): Promise<void> {
+    const where = pair ?? (await this.store.byRoom(roomId));
     if (!where) return;
-    const everyone = await this.store.peopleIn(where.peopleRoomId);
-    const humans = await this.store.peopleIn(where.peopleRoomId, false);
-    const agents = await this.wantedAgents(where.pairId, humans);
-    for (const room of [where.peopleRoomId, where.agentsRoomId]) {
+    const state = await this.store.pairState(where);
+    if (!state.linked) return;
+    const picked = await this.store.agentStates(state.picked);
+    const agents = await this.wantedAgents(where.peopleRoomId, state.humans, picked);
+    const rooms = [
+      { id: where.peopleRoomId, shared: state.peopleRoom, have: state.peopleMembers, people: state.everyone },
       // A bot of the People room stays there, and is not mirrored into the Agents tab.
-      const wanted = new Set([...(room === where.peopleRoomId ? everyone : humans), ...agents]);
-      const shared = await this.store.roomOf(room);
-      if (shared?.kind !== "closed") continue;
-      const have = new Set(await this.store.membersOf(room));
+      { id: where.agentsRoomId, shared: state.agentsRoom, have: state.agentsMembers, people: state.humans },
+    ];
+    let peopleChanged = false;
+    for (const room of rooms) {
+      if (room.shared?.kind !== "closed") continue;
+      const wanted = new Set([...room.people, ...agents]);
+      const have = new Set(room.have);
       const addedIds = [...wanted].filter((id) => !have.has(id));
       const removedIds = [...have].filter((id) => !wanted.has(id));
       if (addedIds.length === 0 && removedIds.length === 0) continue;
-      await this.host.changeMembers(shared, { addedIds, removedIds });
+      await this.host.changeMembers(room.shared, { addedIds, removedIds });
+      if (room.id === where.peopleRoomId) peopleChanged = true;
       // People hear only mentions of the Agents tab: agent chatter buzzes no phone.
-      if (room === where.agentsRoomId && addedIds.length > 0) {
-        await this.host.db.run(`UPDATE memberships SET involvement = 'mentions' WHERE room_id = ?1 AND user_id IN (SELECT value FROM json_each(?2)) AND involvement = 'everything'`, room, JSON.stringify(addedIds));
+      if (room.id === where.agentsRoomId && addedIds.length > 0) {
+        await this.host.db.run(`UPDATE memberships SET involvement = 'mentions' WHERE room_id = ?1 AND user_id IN (SELECT value FROM json_each(?2)) AND involvement = 'everything'`, room.id, JSON.stringify(addedIds));
       }
     }
     // What an agent that left followed, or whose owner left, is forgotten.
-    await this.store.dropStrayFollows(where.peopleRoomId);
-    for (const agentId of agents) await this.confine(agentId);
+    if (peopleChanged || state.strayFollows) await this.store.dropStrayFollows(where.peopleRoomId);
+    // An agent leaving a DM can make another's DMs right, so after one has, the next agent's are read again.
+    let leftDirect = false;
+    for (const agentId of agents) if (await this.confine(agentId, leftDirect ? undefined : picked.get(agentId))) leftDirect = true;
   }
 
   /**
    * Sets every pair's rooms right, each in a turn of its own (`inTurn`), at most every ten minutes unless `force`: for the
-   * Workspace's start and alarm. Idempotent.
+   * Workspace's start and alarm. Idempotent. When any of it fails, the rest still goes on, and the alarm tries it all
+   * again a minute later, and no sooner.
    */
   async repair(force = false, inTurn: (change: () => Promise<void>) => Promise<void> = (change) => change()): Promise<void> {
     const now = Date.now();
-    if (!force && now - this.repairedAt < REPAIR_EVERY_MS) return;
+    if (!force && now - this.repairedAt < REPAIR_EVERY_MS) {
+      // There's one alarm: one set for something sooner took the place of the next repair's, which is set again.
+      if ((await this.people()).size > 0) await this.host.wakeAt(this.repairedAt + REPAIR_EVERY_MS).catch(() => undefined);
+      return;
+    }
+    // An alarm set for another reason doesn't try a failed repair again before its minute is up.
+    if (!force && now < this.retryAt) return this.host.wakeAt(this.retryAt).catch(() => undefined);
     this.repairedAt = now;
-    const pairs = await this.store.all();
-    for (const pair of pairs) await inTurn(() => this.syncNow(pair.peopleRoomId)).catch((error) => console.error("Could not repair a pair's rooms", error instanceof Error ? error.name : ""));
-    // While there are pairs, the alarm comes back to do this again.
-    if (pairs.length > 0) await this.host.wakeAt(Date.now() + REPAIR_EVERY_MS).catch(() => undefined);
+    let failed = false;
+    const pairs = await this.store.all().catch((error) => (console.error("Could not read the pairs to repair them", error instanceof Error ? error.name : ""), null));
+    // While there are pairs, the alarm comes back to do this again: set first, so that it does when the Workspace stops halfway too.
+    if (pairs !== null && pairs.length > 0) await this.host.wakeAt(now + REPAIR_EVERY_MS).catch(() => undefined);
+    for (const pair of pairs ?? []) {
+      await inTurn(() => this.syncNow(pair.peopleRoomId, pair)).catch((error) => {
+        failed = true;
+        console.error("Could not repair a pair's rooms", error instanceof Error ? error.name : "");
+      });
+    }
+    if (pairs === null || failed) {
+      this.repairedAt = 0;
+      this.retryAt = Date.now() + RETRY_AFTER_MS;
+      await this.host.wakeAt(this.retryAt).catch(() => undefined);
+    }
   }
 
   /** Whether the room is in a pair, which can't then be deleted or opened to everyone. */

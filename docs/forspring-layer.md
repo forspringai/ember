@@ -120,14 +120,14 @@ tripwire test (`apps/worker/test/forspring-layer.test.ts`) has one test per row 
 | `packages/protocol/package.json` | `exports` | `@ember/protocol/partner` |
 | `packages/protocol/src/index.ts` | `DirectoryUser` | Optional `owner` |
 | `apps/worker/src/migrations.ts` | `MIGRATIONS`, and its import | Paired rooms: lists migration 0502 |
-| `apps/worker/src/workspace.ts` | import, field `pairs`, constructor | Paired rooms: makes the `PairsLayer`, supplies its event policy with `setEventPolicy(pairsPolicy)`, and sets every pair's rooms right when the Workspace starts (`repairPairs`) |
+| `apps/worker/src/workspace.ts` | import, field `pairs`, constructor | Paired rooms: makes the `PairsLayer`, supplies its event policy with `setEventPolicy(pairsPolicy)`, and sets every pair's rooms right when the Workspace starts (`repairPairs(true)`, under `ctx.waitUntil` once the wall is read: each pair in a turn of its own, so what's asked meanwhile is answered) |
 | | `applyRoomEvents`, before `eventsLayer.record` | `pairs.observe`: what a People room's messages do to the threads agents follow, whether or not an app is connected |
-| | `alarm()`, before the events delivery | `repairPairs()`: sets every pair's rooms right at most every ten minutes (idempotent) |
+| | `alarm()`, before the events delivery | `repairPairs()`: sets every pair's rooms right at most every ten minutes (idempotent), and a minute after a repair that failed, no sooner |
 | | `partnerCall` | Runs under `closingSockets` (it was `oneAtATime`), since a pair changes who is in rooms; gives the layer its `pairs` |
 | | `changeRoom` (end, and a guard), `changeMembers` (end), `leaveRoom` (end) | Paired rooms: `pairs.sync(roomId)` after the change, so the Agents tab follows the People room; a room of a pair is not opened to everyone |
 | | `createRoom`, `changeRoom`, `changeMembers` (beside the wall's check) | `pairs.refusesAgents`: a picked agent is put in no room but its pairs' |
 | | `startDirect` | `pairs.directMembers`: a picked agent only 1:1 with its owner |
-| | constructor `blockConcurrencyWhile` | Reads the wall, then `repairPairs(true)`, in one call |
+| | constructor `blockConcurrencyWhile` | Reads only the wall; the repair follows it, outside the block (see the constructor row above) |
 | | `deleteRoom`, after the permission check | A room of a pair is not deleted (unlink it first) |
 | | `mentionable`, its answer | In the People tab of a pair an agent is offered only to its owner (`pairs.taggable`) |
 | | methods `pairChangeMembers`, `pairMakeRoom`, `partnerAgentCall` | New: what the pairs lend the layer (membership change without the lock the callers hold, making a room), and the agent's own calls through the MCP tools |
@@ -299,7 +299,10 @@ opened to everyone until the pair is unlinked (`DELETE /api/partner/pairs/<id>`;
   rooms but gives its open rooms back to no one. The wall is untouched: an agent of a partner is a partner,
   and is put only where its owner is. People are in the Agents tab at the notification level "mentions", so
   only an @mention there pushes or counts. A sync that fails is logged and repaired by `repair()`, which runs
-  when the Workspace starts and on its alarm (at most every ten minutes), setting every pair's rooms right.
+  when the Workspace starts and on its alarm (at most every ten minutes), setting every pair's rooms right. When
+  any of a repair fails, the other pairs are still set right, and the alarm tries it all again a minute later,
+  never sooner. A sync reads what it needs in two batches (the pair's rooms, members and picked agents; then
+  each agent's pairs, rooms and DMs), keeps nothing from one pair to the next, and writes only what changes.
 - **Who wakes an agent** is the event policy `partner/pairs/policy.ts`, set with `setEventPolicy`:
   - People tab: `message.mentioned` only when the agent's **owner** tags it, and `task.handoff` too when the
     owner's tag also names another agent that is in the Agents tab (the job to work out there; the event
