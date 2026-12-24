@@ -757,6 +757,23 @@ describe("keeping a picked agent to its pairs", () => {
     expect(await isIn(beaAgent.agent.user.id, id)).toBe(false);
   });
 
+  it("takes two picked agents of a pair out of the group DM they share in one sync, and leaves the rest of it there", async () => {
+    const { bea, beaAgent, patAgent, alpha } = w;
+    // Put there behind the layer's back: a group DM of Bea and both agents, which neither agent may be in.
+    const dm = `dm-${crypto.randomUUID()}`;
+    await workspaceSql("INSERT INTO rooms (id, kind, name, created_at, updated_at) VALUES (?, 'direct', NULL, 'now', 'now')", dm);
+    for (const id of [bea.user.id, beaAgent.agent.user.id, patAgent.agent.user.id]) await workspaceSql("INSERT INTO memberships (room_id, user_id, created_at, updated_at) VALUES (?, ?, 'now', 'now')", dm, id);
+    const roomsOf = async (userId: string) => ((await workspaceSql("SELECT room_id FROM memberships WHERE user_id = ? ORDER BY room_id", userId)) as Array<{ room_id: string }>).map(({ room_id }) => room_id);
+    const before = { bea: await roomsOf(bea.user.id), beaAgent: await roomsOf(beaAgent.agent.user.id), patAgent: await roomsOf(patAgent.agent.user.id) };
+    await runInDurableObject(workspaceStub(), async (instance: unknown) => {
+      await (instance as any).pairs.sync(alpha.peopleRoomId);
+    });
+    expect(await membersOf(dm)).toEqual(["Bea Member"]);
+    expect(await roomsOf(bea.user.id)).toEqual(before.bea);
+    expect(await roomsOf(beaAgent.agent.user.id)).toEqual(before.beaAgent.filter((id) => id !== dm));
+    expect(await roomsOf(patAgent.agent.user.id)).toEqual(before.patAgent.filter((id) => id !== dm));
+  });
+
   it("keeps a picked agent's picked rooms when its owner stops being a partner", async () => {
     const { ada, pat, patAgent } = w;
     expect((await asked(ada, "PUT", `/api/partner/people/${pat.user.id}`, { partner: false })).status).toBe(200);
