@@ -1351,10 +1351,7 @@ export class Workspace extends DurableObject<Env> {
     this.wall = new Wall(this.db);
     this.presence = new Presence(ctx, this.wall);
     this.store = new WorkspaceStore(this.db, this.wall);
-    void ctx.blockConcurrencyWhile(async () => {
-      await this.wall.load();
-      await this.repairPairs(true);
-    });
+    const walled = ctx.blockConcurrencyWhile(() => this.wall.load());
     this.outside = new OutsideStore(this.db);
     this.reports = new ReportStore(this.db);
     this.eventsLayer = new PartnerEvents({ db: this.db, secret: env.SESSION_SECRET, messages: (roomId, ids) => env.CHAT_ROOM.getByName(roomId).messagesWithIds(roomId, ids) });
@@ -1368,9 +1365,11 @@ export class Workspace extends DurableObject<Env> {
       leaveDirect: (roomId, userId) => this.pairLeaveDirect(roomId, userId),
       wakeAt: (time) => this.wakeAt(time),
     });
-    // The pairs' rooms are set right when the Workspace starts, as they are on its alarm, in case a sync stopped halfway.
-    // (Chained after the wall is read, in the one call, since a pair's rooms are set right by who is walled.)
     setEventPolicy(pairsPolicy);
+    // The pairs' rooms are set right when the Workspace starts, as they are on its alarm, in case a sync stopped halfway:
+    // once the wall is read, since they're set right by who is walled, but without holding up what's asked meanwhile.
+    // It makes many queries, one after another, and on a slow D1 they took longer than the 30 seconds a start may.
+    ctx.waitUntil(walled.then(() => this.repairPairs(true)));
     // The outbox can hold revocations with no alarm set for them: the Workspace can stop after saving a
     // change but before setting the alarm, and an alarm that keeps failing is given up. So it looks
     // whenever it starts, before answering anything. A failure is only logged; the next change that
@@ -4770,9 +4769,12 @@ export class Workspace extends DurableObject<Env> {
     this.tell(await this.store.createRoom(room, creatorId, memberIds, null, new Date().toISOString()), { type: "room.saved", room });
   }
 
-  /** Sets every pair's rooms right (`partner/pairs`): at the start, and from the alarm at most every ten minutes. A failure is logged. */
+  /**
+   * Sets every pair's rooms right (`partner/pairs`): at the start, and from the alarm at most every ten minutes. Each pair
+   * is a change of its own, so another change waits for one pair at most, not for all of them. A failure is logged.
+   */
   private repairPairs(force = false): Promise<void> {
-    return this.closingSockets(() => this.pairs.repair(force)).catch((error) => console.error("Could not repair the paired rooms", error instanceof Error ? error.name : ""));
+    return this.pairs.repair(force, (change) => this.closingSockets(change)).catch((error) => console.error("Could not repair the paired rooms", error instanceof Error ? error.name : ""));
   }
 
   /** Who wrote each message `ids` names, for the agent `access` stands for (`partner/pairs/tools.ts`). */
