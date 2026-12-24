@@ -1,7 +1,8 @@
-import { runInDurableObject } from "cloudflare:test";
+import { evictDurableObject, runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FixedWindowLimit } from "../src/rate-limit";
 import { setEventPolicy } from "../src/partner/events/policy";
+import { PairsLayer } from "../src/partner/pairs/layer";
 import { as } from "./partner-support";
 import { asked, called, eventsAfter, isIn, membersOf, mention, pick, startAt, world, write } from "./partner-pairs-support";
 import { rpc } from "./partner-events-support";
@@ -533,6 +534,57 @@ describe("keeping the pair's rooms in step", () => {
     });
     for (const room of [alpha.peopleRoomId, alpha.agentsRoomId]) expect(await membersOf(room)).not.toContain("Pat Agent");
     expect(await isIn(pat.user.id, alpha.agentsRoomId)).toBe(false);
+  });
+
+  it("repairs them once the Workspace has started, with no alarm", async () => {
+    const { alpha, pat, patAgent } = w;
+    await workspaceSql("DELETE FROM memberships WHERE room_id = ? AND user_id = ?", alpha.peopleRoomId, pat.user.id);
+    await evictDurableObject(workspaceStub());
+    await workspaceStub().outsideAi();
+    await vi.waitFor(async () => expect(await isIn(patAgent.agent.user.id, alpha.agentsRoomId)).toBe(false), 5_000);
+    expect(await isIn(pat.user.id, alpha.agentsRoomId)).toBe(false);
+  });
+
+  it("answers while its start is still repairing them, however long that takes", async () => {
+    let done = false;
+    const slow = vi.spyOn(PairsLayer.prototype as any, "syncNow").mockImplementation(async () => {
+      await scheduler.wait(3_000);
+      done = true;
+    });
+    await evictDurableObject(workspaceStub());
+    expect((await api("/.well-known/oauth-authorization-server")).status).toBe(200);
+    expect(done).toBe(false);
+    await vi.waitFor(() => expect(slow).toHaveBeenCalled());
+  });
+
+  it("lets a token be refreshed between two pairs, not after them all", async () => {
+    let finished = 0;
+    const slow = vi.spyOn(PairsLayer.prototype as any, "syncNow").mockImplementation(async () => {
+      await scheduler.wait(1_000);
+      finished += 1;
+    });
+    await evictDurableObject(workspaceStub());
+    await workspaceStub().outsideAi();
+    await vi.waitFor(() => expect(slow).toHaveBeenCalledTimes(1));
+    const body = new URLSearchParams({ grant_type: "refresh_token", refresh_token: "made-up", client_id: "made-up" });
+    const refused = await api("/oauth/token", { method: "POST", body, headers: { "Content-Type": "application/x-www-form-urlencoded" } });
+    expect(refused.status).toBe(400);
+    // The world has two pairs, Alpha and Beta.
+    expect(finished).toBe(1);
+    await vi.waitFor(() => expect(finished).toBe(2), 5_000);
+  });
+
+  it("goes on to the next pair when one can't be repaired", async () => {
+    const { alpha, beta } = w;
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const asked: string[] = [];
+    vi.spyOn(PairsLayer.prototype as any, "syncNow").mockImplementation(async (roomId: unknown) => {
+      asked.push(roomId as string);
+      throw new Error("D1 is slow");
+    });
+    await evictDurableObject(workspaceStub());
+    expect(await workspaceStub().outsideAi()).not.toBeUndefined();
+    await vi.waitFor(() => expect(asked.toSorted()).toEqual([alpha.peopleRoomId, beta.peopleRoomId].toSorted()));
   });
 });
 

@@ -211,13 +211,16 @@ export class PairsLayer {
     for (const agentId of agents) await this.confine(agentId);
   }
 
-  /** Sets every pair's rooms right, at most every ten minutes unless `force`: for the Workspace's start and alarm. Idempotent. */
-  async repair(force = false): Promise<void> {
+  /**
+   * Sets every pair's rooms right, each in a turn of its own (`inTurn`), at most every ten minutes unless `force`: for the
+   * Workspace's start and alarm. Idempotent.
+   */
+  async repair(force = false, inTurn: (change: () => Promise<void>) => Promise<void> = (change) => change()): Promise<void> {
     const now = Date.now();
     if (!force && now - this.repairedAt < REPAIR_EVERY_MS) return;
     this.repairedAt = now;
     const pairs = await this.store.all();
-    for (const pair of pairs) await this.syncNow(pair.peopleRoomId).catch((error) => console.error("Could not repair a pair's rooms", error instanceof Error ? error.name : ""));
+    for (const pair of pairs) await inTurn(() => this.syncNow(pair.peopleRoomId)).catch((error) => console.error("Could not repair a pair's rooms", error instanceof Error ? error.name : ""));
     // While there are pairs, the alarm comes back to do this again.
     if (pairs.length > 0) await this.host.wakeAt(Date.now() + REPAIR_EVERY_MS).catch(() => undefined);
   }
